@@ -27,7 +27,7 @@ const SPEED_STREAMS = 4;
 const SPEED_TIME = 10;
 
 const REPO = 'ExRyuske/stella';
-const ZAPRET_REPO = 'remittor/zapret-openwrt';
+const ZAPRET_REPO = '1andrevich/zapret2-openwrt';
 const MWAN3_REPO = 'dl12345/mwan3';
 const MWAN3_LUCI_REPO = 'dl12345/luci-app-mwan3';
 
@@ -44,7 +44,7 @@ function usage() {
 		'  geo-index          скачать имена наборов geosite и geoip и готовые списки itdoginfo\n' +
 		'  dns-catalog        скачать каталог DoH-серверов\n' +
 		'  dns-check [--apply]  проверить DoH-серверы; --apply — подобрать цепочку\n' +
-		'  setup              поставить то, что нужно Stella (dnsmasq-full, zapret)\n' +
+		'  setup              поставить то, что нужно Stella (dnsmasq-full, zapret2)\n' +
 		'  warp-check [--fix]  проверить узлы WARP; --fix — починить\n' +
 		'  upgrade check|auto|stella|xray|zapret|dnsmasq|mwan3  проверить или установить обновления\n' +
 		'  refresh            всё сразу: подписки, списки, каталоги, проверка версий\n' +
@@ -407,7 +407,7 @@ function cmd_upgrade(what) {
 	system(`mkdir -p ${shq(RUN_DIR)}`);
 	let arch = router_arch();
 	let rel_stella = () => github_release(REPO, /^luci-app-stella[-_].*\.apk$/);
-	let rel_zapret = () => arch ? github_release(ZAPRET_REPO, regexp(`^zapret-v?.*_${arch}\\.zip$`)) : null;
+	let rel_zapret = () => arch ? github_release(ZAPRET_REPO, regexp(`^zapret2_${arch}\\.apk$`)) : null;
 	let rel_mwan3 = () => arch ? github_release(MWAN3_REPO, regexp(`^mwan3_.*_${arch}\\.apk$`)) : null;
 
 	if (what == 'check' || !what) {
@@ -417,12 +417,12 @@ function cmd_upgrade(what) {
 		let rel = rel_stella(), zr = rel_zapret(), mr = rel_mwan3();
 		wait_until(() => stat(apk_flag) == null, 60000);
 		unlink(apk_flag);
-		let cur = pkg_version('luci-app-stella'), zcur = pkg_version('zapret'), mcur = pkg_version('mwan3');
+		let cur = pkg_version('luci-app-stella'), zcur = pkg_version('zapret2'), mcur = pkg_version('mwan3');
 		let info = {
 			at: time(),
 			stella: { ...rel_entry(cur, rel, false, (t) => !cur || newer(t, cur), 'не удалось получить релизы с GitHub (нет сети или репозиторий закрыт)'), notes: rel?.notes },
 			xray: { installed: pkg_version('xray-core'), latest: pkg_version('xray-core', true) },
-			zapret: rel_entry(zcur, zr, true, (t) => !zcur || newer(t, zcur), 'не удалось получить релизы zapret с GitHub'),
+			zapret: rel_entry(zcur, zr, true, (t) => !zcur || newer(t, zcur), 'не удалось получить релизы zapret2 с GitHub'),
 			mwan3: { nft: mwan3_nft(mcur), ...rel_entry(mcur, mr, true, (t) => !mwan3_nft(mcur) || newer(t, mcur), 'не удалось получить релизы mwan3 (nftables) с GitHub') }
 		};
 		info.xray.available = !!info.xray.latest;
@@ -491,33 +491,28 @@ function cmd_upgrade(what) {
 	else if (what == 'zapret') {
 		let zr = rel_zapret();
 		if (!zr?.file) {
-			warn('в последнем релизе zapret нет архива для этого роутера\n');
+			warn('в последнем релизе zapret2 нет пакета для этого роутера\n');
 			return 1;
 		}
-		if (system('command -v unzip >/dev/null || { apk update >/dev/null 2>&1; apk add unzip; }') != 0) {
-			warn('не удалось установить unzip — он нужен, чтобы распаковать архив zapret\n');
+		let apk = `/tmp/zapret2.${PROC_TAG}.apk`, body = fetch_asset(zr);
+		if (body == null || !writefile(apk, body)) {
+			warn('не удалось скачать пакет zapret2\n');
+			unlink(apk);
 			return 1;
 		}
-		let body = fetch_asset(zr), dir = `/tmp/stella-zapret-upgrade.${PROC_TAG}`;
-		if (body == null || system(`rm -rf ${shq(dir)} && mkdir -p ${shq(dir)}`) != 0 || !writefile(`${dir}/zapret.zip`, body) ||
-		    system(`unzip -oq ${shq(dir)}/zapret.zip -d ${shq(dir)}`) != 0) {
-			warn('не удалось скачать или распаковать архив zapret\n');
-			system(`rm -rf ${shq(dir)}`);
-			return 1;
-		}
-		let was_enabled = system('/etc/init.d/zapret enabled 2>/dev/null') == 0;
-		let was_running = system('nft list table inet zapret >/dev/null 2>&1') == 0;
-		let pkgs = filter(split(trim(cmd_out(`find ${shq(dir)} -name '*.apk'`)), '\n'), (f) => match(f, /\/zapret-[0-9][^\/]*\.apk$/));
-		let rc = length(pkgs) ? system(`apk update >/dev/null 2>&1; apk add --allow-untrusted ${join(' ', map(pkgs, shq))}`) : 1;
-		system(`rm -rf ${shq(dir)}`);
+		let was_enabled = system('/etc/init.d/zapret2 enabled 2>/dev/null') == 0;
+		let was_running = system('nft list table inet zapret2 >/dev/null 2>&1') == 0;
+		let rc = system(`apk update >/dev/null 2>&1; apk add --allow-untrusted ${shq(apk)}`);
+		unlink(apk);
 		if (!was_running)
-			system('/etc/init.d/zapret stop >/dev/null 2>&1; nft delete table inet zapret 2>/dev/null; nft delete table inet zapret2 2>/dev/null');
+			system('/etc/init.d/zapret2 stop >/dev/null 2>&1; /etc/init.d/zapret stop >/dev/null 2>&1; nft delete table inet zapret2 2>/dev/null; nft delete table inet zapret 2>/dev/null');
 		if (!was_enabled)
-			system('/etc/init.d/zapret disable 2>/dev/null');
+			system('/etc/init.d/zapret2 disable 2>/dev/null; /etc/init.d/zapret disable 2>/dev/null');
 		if (rc != 0) {
-			warn(length(pkgs) ? 'apk не установил пакеты zapret\n' : 'в архиве нет пакетов .apk\n');
+			warn('apk не установил пакет zapret2\n');
 			return 1;
 		}
+		system('/usr/share/stella/migrate.sh --drop-zapret1 >/dev/null 2>&1');
 	}
 	else if (what == 'mwan3') {
 		let mr = rel_mwan3();
@@ -554,7 +549,7 @@ function cmd_upgrade(what) {
 	system('rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache; /etc/init.d/rpcd restart; ' +
 		(what == 'xray' ? '/etc/init.d/stella restart' : '/etc/init.d/stella reload') + ' >/dev/null 2>&1');
 	if (what == 'zapret')
-		for (let pid in split(trim(cmd_out('pidof nfqws')), ' '))
+		for (let pid in split(trim(cmd_out('pidof nfqws2 nfqws')), ' '))
 			if (match(readfile(`/proc/${pid}/cmdline`) || '', /--qnum=20[23]\x00/) != null)
 				system(`kill ${+pid}`);
 	unlink(`${RUN_DIR}/update.json`);
@@ -566,7 +561,7 @@ function cmd_setup() {
 	let failed = 0, changed = false;
 	let need = [
 		[ !dnsmasq_nftset(), 'dnsmasq', 'dnsmasq-full' ],
-		[ !pkg_version('zapret') && !stat(ZAPRET_BIN), 'zapret', 'zapret' ]
+		[ !pkg_version('zapret2') && !stat(ZAPRET_BIN), 'zapret', 'zapret2' ]
 	];
 	for (let item in need) {
 		if (!item[0])

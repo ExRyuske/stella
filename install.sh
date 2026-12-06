@@ -2,7 +2,7 @@
 # Установка или обновление Stella на OpenWrt 25.12 — последний релиз с GitHub:
 #   wget -qO- https://raw.githubusercontent.com/ExRyuske/stella/main/install.sh | sh
 # После пакета — `stella setup`, как и при обновлении Stella на самом роутере: dnsmasq-full и
-# zapret (mwan3 ставится только кнопкой на «Обзоре»).
+# zapret2 (mwan3 ставится только кнопкой на «Обзоре»).
 set -e
 
 json=$(wget -qO- https://api.github.com/repos/ExRyuske/stella/releases/latest)

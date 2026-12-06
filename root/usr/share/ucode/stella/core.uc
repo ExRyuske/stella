@@ -139,7 +139,9 @@ export const RUN_DIR = getenv('STELLA_RUN_DIR') || '/var/run/stella';
 export const LISTS_DIR = getenv('STELLA_LISTS_DIR') || '/etc/stella/lists';
 export const DNS_DIR = getenv('STELLA_DNS_DIR') || '/etc/stella/dns';
 export const ZAPRET_DIR = getenv('STELLA_ZAPRET_DIR') || '/etc/stella/zapret';
-export const ZAPRET_BIN = '/opt/zapret/nfq/nfqws';
+export const ZAPRET_BIN = '/opt/zapret2/nfq2/nfqws2';
+export const ZAPRET_LUA_DIR = getenv('STELLA_ZAPRET_LUA_DIR') || '/opt/zapret2/lua';
+export const ZAPRET_FAKE_DIR = getenv('STELLA_ZAPRET_FAKE_DIR') || '/opt/zapret2/files/fake';
 export const CONF_DIR = '/var/etc/stella';
 export const XRAY_CONF = `${CONF_DIR}/config.json`;
 

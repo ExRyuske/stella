@@ -121,10 +121,14 @@ mkdir(zd);
 mkdir(`${zd}/fake`);
 writefile(`${zd}/fake/quic_x.bin`, 'x');
 writefile(`${zd}/fake/stun.bin`, 'x');
-writefile(`${zd}/catalog.json`, sprintf('%J', [ { name: 'voice', family: 'voice', args: [ '--a' ] }, { name: 'Gv1', family: 'gv', args: [ '--b' ] } ]));
+writefile(`${zd}/catalog.json`, sprintf('%J', [ { name: 'voice', family: 'voice', args: [ '--a' ] },
+	{ name: 'V_circular', family: 'v', args: [ '--lua-desync=circular' ] }, { name: 'Gv1', family: 'gv', args: [ '--b' ] } ]));
+writefile(`${rd}/zapret-error`, 'bad flag\n');
 r = methods.zapret_catalog.call({ args: {} });
 check('zapret_catalog fakes', type(r.fakes) == 'array' && length(filter(r.fakes, (f) => match(f, /quic_x\.bin$/))) == 1 &&
-	!length(filter(r.fakes, (f) => match(f, /\/stun\.bin$/))) && sprintf('%J', map(r.strategies, (x) => x.name)) == '[ "Gv1" ]', r);
+	!length(filter(r.fakes, (f) => match(f, /\/stun\.bin$/))) &&
+	sprintf('%J', map(r.strategies, (x) => `${x.name}:${x.auto ? '1' : '0'}`)) == '[ "V_circular:1", "Gv1:0" ]' &&
+	r.error == 'bad flag', r);
 
 print(failed ? `rpcd: ${failed} FAIL\n` : 'rpcd: OK\n');
 exit(failed ? 1 : 0);

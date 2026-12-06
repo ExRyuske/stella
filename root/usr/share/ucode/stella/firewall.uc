@@ -3,7 +3,7 @@
 'use strict';
 
 import { readfile, writefile, unlink, rename, glob, popen, stat } from 'fs';
-import { is_ipv4, shq, try_json, FW_MARK, ZAPRET_MARK, ROUTE_TABLE, CONF_DIR, TPROXY_PORT, BT_INSPECT_PORT, DNS_PORT, RUN_DIR, LISTS_DIR, ZAPRET_QNUM, PROC_TAG, read_json, load_devices, lan_ifnames, on_backup, wait_until, dnsmasq_nftset, zapret_used, uci, opt } from 'stella.core';
+import { is_ipv4, shq, try_json, FW_MARK, ZAPRET_MARK, NFQWS_DESYNC_MARK, ROUTE_TABLE, CONF_DIR, TPROXY_PORT, BT_INSPECT_PORT, DNS_PORT, RUN_DIR, LISTS_DIR, ZAPRET_QNUM, PROC_TAG, read_json, load_devices, lan_ifnames, on_backup, wait_until, dnsmasq_nftset, zapret_used, uci, opt } from 'stella.core';
 import { parse_list, load_lists } from 'stella.lists';
 import { dns_fallback, isp_dns } from 'stella.dns';
 import { zapret_exclude_files, zapret_exclude_domains, zapret_ports } from 'stella.zapret';
@@ -170,6 +170,13 @@ export function nft_script(opts) {
 			'		meta l4proto { tcp, udp } th dport 53 redirect to :53',
 			'	}');
 
+	if (opts.zapret)
+		push(out, '',
+			'	chain zapret_predefrag {',
+			'		type filter hook output priority -401; policy accept;',
+			`		meta mark & ${hex(NFQWS_DESYNC_MARK)} != 0 notrack`,
+			'	}');
+
 	for (let kind in [ 'zapret', 'special' ]) {
 		let z = kind == 'zapret' ? opts.zapret : opts.zapret?.special;
 		if (!z)
@@ -178,7 +185,7 @@ export function nft_script(opts) {
 		let tcp = ports(z.tcp_ports), udp = ports(z.udp_ports);
 		let guard = [
 			`		ct mark & ${hex(mark)} == 0 return`,
-			`		meta mark & ${hex(0x40000000)} != 0 return`
+			`		meta mark & ${hex(NFQWS_DESYNC_MARK)} != 0 return`
 		];
 		push(out, '',
 			`	chain ${kind}_out {`,
@@ -186,19 +193,27 @@ export function nft_script(opts) {
 			'		ct direction != original return',
 			...guard);
 		if (tcp)
-			push(out, `		tcp dport { ${tcp} } ct original packets 1-9 queue flags bypass to ${z.qnum}`);
+			push(out, `		tcp dport { ${tcp} } ct original packets 1-25 queue flags bypass to ${z.qnum}`);
 		if (udp)
 			push(out, `		udp dport { ${udp} } ct original packets 1-9 queue flags bypass to ${z.qnum}`);
 		push(out, '	}');
 
-		if (tcp)
+		if (tcp || udp) {
 			push(out, '',
 				`	chain ${kind}_in {`,
-				'		type filter hook prerouting priority filter; policy accept;',
+				'		type filter hook prerouting priority filter; policy accept;');
+			if (kind == 'zapret')
+				push(out, '		icmp type time-exceeded ct state invalid drop');
+			push(out,
+				`		icmp type time-exceeded ct mark & ${hex(mark)} != 0 drop`,
 				'		ct direction != reply return',
-				...guard,
-				`		tcp sport { ${tcp} } ct reply packets 1-3 queue flags bypass to ${z.qnum}`,
-				'	}');
+				...guard);
+			if (tcp)
+				push(out, `		tcp sport { ${tcp} } ct reply packets 1-5 queue flags bypass to ${z.qnum}`);
+			if (udp)
+				push(out, `		udp sport { ${udp} } ct reply packets 1-3 queue flags bypass to ${z.qnum}`);
+			push(out, '	}');
+		}
 	}
 
 	push(out, '}', '');

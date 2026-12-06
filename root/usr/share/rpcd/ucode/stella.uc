@@ -394,18 +394,18 @@ const methods = {
 	zapret_info: {
 		call: function() {
 			let z = uci_cursor();
-			z.load('zapret');
+			z.load('zapret2');
 			return {
 				enabled: cursor().get('stella', 'main', 'enabled') == '1',
-				binaries: filter([ '/opt/zapret/nfq/nfqws', '/opt/zapret2/nfq2/nfqws2', '/usr/bin/nfqws', '/usr/bin/nfqws2' ], (b) => stat(b) != null),
+				binaries: filter([ '/opt/zapret2/nfq2/nfqws2', '/usr/bin/nfqws2' ], (b) => stat(b) != null),
 				installing: task_busy('upgrade'),
-				service_enabled: system('/etc/init.d/zapret enabled 2>/dev/null') == 0,
+				service_enabled: system('/etc/init.d/zapret2 enabled 2>/dev/null || /etc/init.d/zapret enabled 2>/dev/null') == 0,
 				service_running: zapret_foreign_nfqws(),
-				leftover_tables: system('nft list table inet zapret >/dev/null 2>&1 || nft list table inet zapret2 >/dev/null 2>&1') == 0,
-				stella_nfqws: match(cmd_out('ps w'), regexp(`[ /]nfqws2? --qnum=${ZAPRET_QNUM}( |$)`)) != null,
-				import_opts: z.get('zapret', 'config', 'NFQWS_OPT'),
-				import_tcp: z.get('zapret', 'config', 'NFQWS_PORTS_TCP'),
-				import_udp: z.get('zapret', 'config', 'NFQWS_PORTS_UDP')
+				leftover_tables: system('nft list table inet zapret2 >/dev/null 2>&1 || nft list table inet zapret >/dev/null 2>&1') == 0,
+				stella_nfqws: match(cmd_out('ps w'), regexp(`[ /]nfqws2 --qnum=(${ZAPRET_QNUM}|${ZAPRET_QNUM + 1})( |$)`)) != null,
+				import_opts: z.get('zapret2', 'config', 'NFQWS2_OPT'),
+				import_tcp: z.get('zapret2', 'config', 'NFQWS2_PORTS_TCP'),
+				import_udp: z.get('zapret2', 'config', 'NFQWS2_PORTS_UDP')
 			};
 		}
 	},
@@ -413,8 +413,8 @@ const methods = {
 	update_info: {
 		call: function() {
 			let installed = {};
-			for (let l in split(cmd_out('apk list -I luci-app-stella xray-core zapret mwan3 2>/dev/null'), '\n')) {
-				let m = match(l, /^(luci-app-stella|xray-core|zapret|mwan3)-([0-9][^ ]*)/);
+			for (let l in split(cmd_out('apk list -I luci-app-stella xray-core zapret2 mwan3 2>/dev/null'), '\n')) {
+				let m = match(l, /^(luci-app-stella|xray-core|zapret2|mwan3)-([0-9][^ ]*)/);
 				if (m)
 					installed[m[1]] = m[2];
 			}
@@ -452,12 +452,15 @@ const methods = {
 			let current = uci.get('stella', 'main', 'zapret_strategy') || match(trim(lines[0] || ''), /^#(.+)$/)?.[1] || null;
 			let in_catalog = length(filter(cat, (s) => s.name == current)) > 0;
 			return {
-				strategies: map(filter(cat, (s) => s.family != 'voice'), (s) => ({ name: s.name, family: s.family })),
+				strategies: map(filter(cat, (s) => s.family != 'voice'), (s) => ({
+					name: s.name, family: s.family, auto: index(join(' ', s.args || []), 'lua-desync=circular') >= 0
+				})),
 				current,
 				custom: !!uci.get('stella', 'main', 'zapret_opts') && !in_catalog,
 				results: read_json(`${ZAPRET_DIR}/results.json`, null),
 				fakes: fakes(),
 				missing: read_json(`${RUN_DIR}/zapret-missing.json`, []),
+				error: trim(readfile(`${RUN_DIR}/zapret-error`) || '') || null,
 				progress: read_json(`${RUN_DIR}/ztest.json`, null),
 				testing: task_busy('ztest'),
 				updating: task_busy('zcatalog')
@@ -492,9 +495,9 @@ const methods = {
 
 	zapret_service_off: {
 		call: function() {
-			system('/etc/init.d/zapret stop >/dev/null 2>&1; /etc/init.d/zapret disable >/dev/null 2>&1');
+			system('/etc/init.d/zapret2 stop >/dev/null 2>&1; /etc/init.d/zapret2 disable >/dev/null 2>&1; /etc/init.d/zapret stop >/dev/null 2>&1; /etc/init.d/zapret disable >/dev/null 2>&1');
 			if (!zapret_foreign_nfqws())
-				system('nft delete table inet zapret 2>/dev/null; nft delete table inet zapret2 2>/dev/null');
+				system('nft delete table inet zapret2 2>/dev/null; nft delete table inet zapret 2>/dev/null');
 			return { ok: true, running: zapret_foreign_nfqws() };
 		}
 	},

@@ -36,11 +36,14 @@ printf '#!/bin/sh\necho "Compile time options: IPv6 GNU-getopt UBus DHCP no-nfts
 chmod +x "$T/dnsmasq-full/dnsmasq" "$T/dnsmasq-plain/dnsmasq"
 DNSMASQ="$T/dnsmasq-full"
 
+mkdir -p "$T/zapret-lua" "$T/zapret-fake"
+touch "$T/zapret-lua/zapret-lib.lua" "$T/zapret-lua/zapret-antidpi.lua" "$T/zapret-lua/zapret-auto.lua"
+
 # «--» перед скриптом: getopt из glibc переставляет аргументы и принял бы «--apply» команды
 # за ключ самого ucode (на роутере musl так не делает, а в CI — glibc).
 run() {
 	LD_LIBRARY_PATH="$UCODE_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-		STELLA_PROBE_TIMEOUT=1 PATH="$DNSMASQ:$PATH" STELLA_UCI_JSON="$T/uci.json" STELLA_CACHE_DIR="$T/cache" STELLA_RUN_DIR="$T/run" STELLA_LISTS_DIR="$T/lists" STELLA_ZAPRET_DIR="$T/zapret" STELLA_MWAN3_STATE="$T/mwan3" STELLA_WARP_DATA="$T/warp.json" "$UCODE" -S \
+		STELLA_PROBE_TIMEOUT=1 PATH="$DNSMASQ:$PATH" STELLA_UCI_JSON="$T/uci.json" STELLA_CACHE_DIR="$T/cache" STELLA_RUN_DIR="$T/run" STELLA_LISTS_DIR="$T/lists" STELLA_ZAPRET_DIR="$T/zapret" STELLA_ZAPRET_LUA_DIR="$T/zapret-lua" STELLA_ZAPRET_FAKE_DIR="$T/zapret-fake" STELLA_MWAN3_STATE="$T/mwan3" STELLA_WARP_DATA="$T/warp.json" "$UCODE" -S \
 		-L "$PWD/tests/mock/*.uc" -L "$UCODE_LIB/*.so" -L "$PWD/root/usr/share/ucode/*.uc" \
 		-- root/usr/bin/stella "$@"
 }
@@ -185,7 +188,7 @@ run fw show | grep -q 'goto pol_global' || { echo "FAIL: основной кан
 printf 'youtube.com\n+.googlevideo.com\n91.108.4.0/22\n' > "$T/list.txt"
 cat > "$T/uci.json" <<EOF
 {
-	"main": { ".type": "stella", "mode": "all", "default_action": "direct", "zapret_opts": "--filter-tcp=443 --dpi-desync=fake" },
+	"main": { ".type": "stella", "mode": "all", "default_action": "direct", "zapret_opts": "--filter-tcp=443 --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls" },
 	"list_yt": { ".type": "list", "name": "yt", "action": "zapret", "url": "http://127.0.0.1:18765/list.txt", "entry": [ "ytimg.com" ] },
 	"list_off": { ".type": "list", "name": "off", "action": "vpn", "enabled": "0", "entry": [ "x.com" ] }
 }
@@ -243,11 +246,11 @@ PY
 unset STELLA_ITDOG_TREE STELLA_ITDOG_TGZ
 
 # Исключения Zapret — всегда оба списка (Zapret Manager и Flowseal), какой бы ни была стратегия:
-# и в сете, и в ключах nfqws вместо заложенных в стратегию.
+# и в сете, и в ключах nfqws2 вместо заложенных в стратегию.
 printf 'steampowered.com\ntwitch.tv\n' > "$T/zapret/hosts-exclude_fs.txt"
 python3 - "$T/uci.json" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1])); d['main']['zapret_bin'] = '/bin/sh'; d['main']['zapret_opts'] = '--filter-tcp=443 --hostlist-exclude=/opt/zapret/ipset/zapret-hosts-flowseal-exclude.txt --dpi-desync=fake'
+d = json.load(open(sys.argv[1])); d['main']['zapret_bin'] = '/bin/sh'; d['main']['zapret_opts'] = '--filter-tcp=443 --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-flowseal-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls'
 json.dump(d, open(sys.argv[1], 'w'))
 PY
 OUT=$(run fw show)
@@ -255,7 +258,7 @@ for want in 'nftset=/twitch.tv/4#inet#stella#zapret_excl' 'nftset=/sberbank.com/
 	echo "$OUT" | grep -qF "$want" || { echo "FAIL: «все вместе» без «$want»"; exit 1; }
 done
 ARGS=$(run zapret-cmd 2>/dev/null || true)
-case "$ARGS" in *hosts-exclude.txt*hosts-exclude_fs.txt*) ;; *) echo "FAIL: nfqws не получил оба списка исключений: $ARGS"; exit 1 ;; esac
+case "$ARGS" in *--fwmark=0x40000000*zapret-lib.lua*hosts-exclude.txt*hosts-exclude_fs.txt*) ;; *) echo "FAIL: nfqws2 не получил ожидаемые аргументы: $ARGS"; exit 1 ;; esac
 
 # Остальной трафик напрямую: отдельный профиль запускается без Zapret-списков,
 # а основная стратегия не попадает в специальную очередь.
@@ -264,9 +267,9 @@ python3 - "$T/uci.json" "$T/zapret/catalog.json" <<'PYTEST'
 import json, sys
 json.dump({'main': {'.type': 'stella', 'default_action': 'direct',
     'zapret_bin': '/bin/sh', 'zapret_games': 'GvTest',
-    'zapret_opts': '--filter-tcp=443 --dpi-desync=multisplit'}}, open(sys.argv[1], 'w'))
+    'zapret_opts': '--filter-tcp=443 --lua-desync=multisplit:pos=1'}}, open(sys.argv[1], 'w'))
 json.dump([{'name': 'GvTest', 'family': 'gv', 'args': [
-    '--filter-udp=21000-21999', '--dpi-desync=fake']}], open(sys.argv[2], 'w'))
+    '--filter-udp=21000-21999', '--lua-desync=fake:blob=fake_default_quic']}], open(sys.argv[2], 'w'))
 PYTEST
 ARGS=$(run zapret-cmd special)
 case "$ARGS" in *--qnum=203*--filter-udp=21000-21999*) ;; *) echo 'FAIL: отдельная очередь'; exit 1 ;; esac
@@ -379,8 +382,8 @@ if STELLA_DNS_DIR="$T/dns" STELLA_DNS_CATALOG=http://127.0.0.1:18765/missing run
 fi
 [ "$(python3 -c "import json; print(len(json.load(open('$T/dns/catalog.json'))))")" = 7 ] || { echo "FAIL: каталог DNS пропал"; exit 1; }
 
-# setup: всё нужное уже стоит (dnsmasq-full, zapret) — ничего не ставится; mwan3 не трогается.
-printf '#!/bin/sh\necho "apk $*" >> "%s/apk.log"\n[ "$1 $2 $3" = "list -I zapret" ] && echo "zapret-72.20251103-r1 aarch64 {zapret} (MIT) [installed]"\nexit 0\n' "$T" > "$T/bin/apk"
+# setup: всё нужное уже стоит (dnsmasq-full, zapret2) — ничего не ставится; mwan3 не трогается.
+printf '#!/bin/sh\necho "apk $*" >> "%s/apk.log"\n[ "$1 $2 $3" = "list -I zapret2" ] && echo "zapret2-1.0.8-r1 aarch64 {zapret2} (MIT) [installed]"\nexit 0\n' "$T" > "$T/bin/apk"
 chmod +x "$T/bin/apk"
 rm -f "$T/apk.log"
 PATH="$T/bin:$PATH" run setup > "$T/setup.out" 2>&1 || { echo "FAIL: setup: $(cat "$T/setup.out")"; exit 1; }

@@ -480,15 +480,15 @@ return view.extend({
 
 	showZapret() {
 		const zi = this.zi, cfg = this.cfg;
-		let binV = cfg.zapret_bin || zi.binaries[0] || '/opt/zapret/nfq/nfqws';
+		let binV = cfg.zapret_bin || zi.binaries[0] || '/opt/zapret2/nfq2/nfqws2';
 		const bin = sui.select(binV, [ ...new Set([ ...zi.binaries, binV ]) ].map((b) => [ b, b ]), (v) => binV = v);
 		const opts = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 12, 'style': 'font-family:monospace;font-size:12px' }, [ cfg.zapret_opts || '' ]);
 		const tcp = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': cfg.zapret_tcp_ports || '', 'placeholder': '80,443' });
 		const udp = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': cfg.zapret_udp_ports || '', 'placeholder': '443' });
 
-		sui.modal(_('Своя стратегия Zapret'), sui.card([
+		sui.modal(_('Своя стратегия Zapret 2'), sui.card([
 			sui.field(_('Программа'), bin),
-			sui.field(_('Параметры nfqws'), [ opts, sui.hint(_('По одному в строке.')) ]),
+			sui.field(_('Параметры nfqws2'), [ opts, sui.hint(_('По одному в строке.')) ]),
 			sui.field(_('Порты TCP'), tcp),
 			sui.field(_('Порты UDP'), udp)
 		]), [
@@ -496,7 +496,7 @@ return view.extend({
 				opts.value = String(zi.import_opts).trim();
 				if (zi.import_tcp) tcp.value = zi.import_tcp;
 				if (zi.import_udp) udp.value = zi.import_udp;
-			} }, _('Взять из zapret')) : '',
+			} }, _('Взять из zapret2')) : '',
 			E('span', { 'style': 'flex:1' }),
 			E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Отмена')),
 			E('button', {
@@ -538,7 +538,8 @@ return view.extend({
 		// YouTube, Discord и игры действуют и при прямом маршруте по умолчанию.
 		const fam = (f) => byScore(zc.strategies.filter((st) => st.family == f));
 		const cur = (key) => cfg[key] || '';
-		const stLabel = (st) => res[st.name] ? sui.label(st.name, score(st.name)) : st.name;
+		const stTag = (st, extra) => [ ...(extra ? [ extra ] : []), ...(st.auto ? [ _('авто') ] : []), ...(res[st.name] ? [ score(st.name) ] : []) ].join(', ');
+		const stLabel = (st) => { const t = stTag(st); return t ? sui.label(st.name, t) : st.name; };
 		const setSel = (key, f) => sui.select(cur(key), [ [ '', f == 'yv' ? off('yv') : _('выключено') ], ...fam(f).map((st) => [ st.name, stLabel(st) ]) ],
 			(v) => this.saveSetting({ [key]: v }));
 		const ytSel = setSel('zapret_yt', 'yv'), dvSel = setSel('zapret_discord', 'dv'), gvSel = setSel('zapret_games', 'gv');
@@ -550,7 +551,7 @@ return view.extend({
 		const sel = sui.select(zc.custom ? '__custom' : (zc.current || ''), [
 			[ '', off('general') ],
 			...byScore(zc.strategies.filter((st) => st.family == 'v' || st.family == 'fs')).map((st) =>
-				[ st.name, sui.label(st.name, (FAMILIES[st.family] || st.family) + (res[st.name] ? ', ' + score(st.name) : '')) ]),
+				[ st.name, sui.label(st.name, stTag(st, FAMILIES[st.family] || st.family)) ]),
 			[ '__custom', zc.custom ? _('своя стратегия') : _('своя стратегия…') ]
 		], (v) => {
 			if (v == '__custom')
@@ -575,7 +576,9 @@ return view.extend({
 		else
 			state = E('span', { 'class': 'st-bad' }, [ (zc.missing && zc.missing.length)
 				? _('не запущен, нет файлов: %s').format(zc.missing.join(', '))
-				: _('не запущен, nfqws не принял стратегию') ]);
+				: zc.error
+				? _('не запущен: %s').format(zc.error)
+				: _('не запущен, nfqws2 не принял стратегию') ]);
 
 		// Автоподбор — у каждой категории свой: кнопка и расписание. Во время проверки у её
 		// категории — ход проверки и «Остановить», у остальных — ничего.
@@ -605,7 +608,7 @@ return view.extend({
 				'class': 'btn cbi-button-negative', 'style': 'padding:0 .6em;line-height:1.7em;min-height:0',
 				'click': ui.createHandlerFn(this, () => callZapretOff().then((r) => {
 					if (r.running)
-						sui.notify(_('nfqws службы zapret всё ещё запущен. Проверьте zapret2 и zapret-manager.'));
+						sui.notify(_('nfqws2 службы zapret2 всё ещё запущен. Проверьте zapret2 и zapret.'));
 					return this.refresh();
 				}))
 			}, (zi.service_running || zi.service_enabled) ? _('Остановить и отключить') : _('Убрать правила'))
@@ -626,7 +629,7 @@ return view.extend({
 			...sui.kv('Discord', [ dvSel, ...(cur('zapret_discord') ? fakeSel('zapret_discord_fake') : []) ]),
 			...sui.kv(_('Игры'), [ gvSel, ...(cur('zapret_games') ? fakeSel('zapret_games_fake') : []) ]),
 			// Конфликт с отдельной службой zapret — только если он есть.
-			...(svcBad ? sui.kv(_('Служба zapret'), svc) : [])
+			...(svcBad ? sui.kv(_('Служба zapret2'), svc) : [])
 		]);
 	},
 
@@ -702,7 +705,7 @@ return view.extend({
 				this.tableBox,
 				sui.create(_('Добавить'), () => this.showList(null))
 			]),
-			sui.section('Zapret', this.zapretBox)
+			sui.section('Zapret 2', this.zapretBox)
 		]);
 	},
 

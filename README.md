@@ -19,7 +19,7 @@ wget -qO- https://raw.githubusercontent.com/ExRyuske/stella/main/install.sh | sh
 ```
 
 [Скрипт](install.sh) устанавливает последний [релиз](../../releases) и зависимости:
-`xray-core`, `curl`, модули ucode, `dnsmasq-full`, `zapret`.
+`xray-core`, `curl`, модули ucode, `dnsmasq-full`, `zapret2`.
 Неподписанный пакет устанавливается с `--allow-untrusted`.
 
 ## Возможности
@@ -52,7 +52,7 @@ wget -qO- https://raw.githubusercontent.com/ExRyuske/stella/main/install.sh | sh
 ## Ограничения и устройство
 
 Доменные списки зависят от DNS роутера: dnsmasq добавляет адреса в наборы nftables
-(`inet stella`), которые направляют трафик в xray через TPROXY, в nfqws или напрямую.
+(`inet stella`), которые направляют трафик в xray через TPROXY, в nfqws2 или напрямую.
 Перехват DNS охватывает TCP/UDP-порт 53. Частный DNS Android, DoH/DoT приложений и
 заранее известные IP могут обходить доменные списки.
 

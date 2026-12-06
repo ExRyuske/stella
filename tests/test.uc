@@ -11,7 +11,7 @@ import { parse_list, parse_srs, itdog_catalog, list_overlaps } from 'stella.list
 import { doh_catalog, dns_query, dns_answer, resolv_servers, doh_url } from 'stella.dns';
 import { warp_link, random_endpoints, iso_time, trace_info, warp_better, warp_data_parse, warp_data_reset, WARP_DATA } from 'stella.warp';
 import { nft_script, dnsmasq_conf, restore_script } from 'stella.firewall';
-import { flowseal_strategy, zms_strategies, block_strategies, compose, merge_ports, zms_discord, zms_discord_voice, zms_games, zms_gp_domains, zms_yt_targets, localize, missing_files, test_list } from 'stella.zapret';
+import { flowseal_blobs, flowseal_strategy, zms2_catalog, compose, nfqws2_args, merge_ports, zms_gp_domains, zms_yt_targets, localize, missing_files, test_list } from 'stella.zapret';
 
 const UUID = '48b4e5f1-00ed-4c06-aa7d-e8890e1dcc5d';
 const PBK = 'VaUOAQYUQAmBLwQ0NproXnB1vR_YNA9e3Pa9ghS72BY';
@@ -421,10 +421,16 @@ let special_pol = split(split(special_nft, 'chain pol_global {')[1], '\n\t}')[0]
 if (index(special_pol, 'goto act_direct') < index(special_pol, 'tcp dport { 443 } goto act_special') &&
  index(special_pol, 'udp dport { 21000-21999 } goto act_special') > 0 &&
  index(special_nft, 'ether saddr { aa:bb:cc:dd:ee:ff } goto act_direct') > 0 &&
+ index(special_nft, 'chain zapret_predefrag {') > 0 &&
+ index(special_nft, 'meta mark & 0x40000000 != 0 notrack') > 0 &&
+ index(special_nft, 'icmp type time-exceeded ct state invalid drop') > 0 &&
+ index(special_nft, 'icmp type time-exceeded ct mark & 0x00200000 != 0 drop') > 0 &&
+ index(special_nft, 'icmp type time-exceeded ct mark & 0x00400000 != 0 drop') > 0 &&
  index(special_nft, 'ct mark & 0x00400000 == 0 return') > 0 &&
- index(special_nft, 'tcp dport { 443 } ct original packets 1-9 queue flags bypass to 203') > 0 &&
- index(special_nft, 'tcp sport { 443 } ct reply packets 1-3 queue flags bypass to 203') > 0 &&
- index(special_nft, 'tcp dport { 80, 443 } ct original packets 1-9 queue flags bypass to 203') < 0)
+ index(special_nft, 'tcp dport { 443 } ct original packets 1-25 queue flags bypass to 203') > 0 &&
+ index(special_nft, 'tcp sport { 443 } ct reply packets 1-5 queue flags bypass to 203') > 0 &&
+ index(special_nft, 'udp sport { 21000-21999 } ct reply packets 1-3 queue flags bypass to 203') > 0 &&
+ index(special_nft, 'tcp dport { 80, 443 } ct original packets 1-25 queue flags bypass to 203') < 0)
  passed++;
 else
  fail('специальные профили при прямом маршруте');
@@ -504,62 +510,66 @@ if (index(dfb, 'strict-order\n') >= 0 && index(dfb, 'server=127.0.0.1#10853\nser
 else
 	fail(`dnsmasq_conf с fallback_servers:\n${dfb}`);
 
-// Каталог Zapret: три источника на реальных образцах.
-let fs = flowseal_strategy(readfile('tests/fixtures/flowseal-general-alt3.bat'), 'general (ALT3)', '/etc/stella/zapret/fake');
+// Каталог Zapret 2: Flowseal (blobs.lua + general*.bat) и StressOzz Zapret2.
+let fb = flowseal_blobs(readfile('tests/fixtures/flowseal-blobs.lua'));
+let fs = flowseal_strategy(readfile('tests/fixtures/flowseal-general-alt3.bat'), 'general (ALT3)', '/etc/stella/zapret/lua');
 let fsj = fs ? join(' ', fs.args) : '';
-if (fs && fs.args[0] == '--filter-udp=19294-19344,50000-50100' && index(fsj, '%') < 0 && index(fsj, '"') < 0 &&
-    index(fsj, '/etc/stella/zapret/fake/') >= 0 && index(fsj, '--hostlist=/opt/zapret/ipset/zapret-hosts-google.txt') >= 0 &&
-    index(fsj, 'list-general') < 0 && index(fsj, '--hostlist-exclude=/opt/zapret/ipset/zapret-hosts-flowseal-exclude.txt') >= 0 &&
-    index(fsj, '--filter-tcp=12') >= 0 && fs.args[length(fs.args) - 1] != '--new' &&
-    index(fsj, '--new --new') < 0 && index(fsj, 'winws') < 0)
+let fs_exp = flowseal_strategy('--blob=zero4:0x00000000 ^\n--lua-init="zero256=string.rep(string.char(0),256)" ^\n--lua-init=@"%LUA%quic-upgrade.lua" ^\n--name="Domain Quic" ^\n--filter-udp=443 ^\n--lua-desync=quic_upgrade', 'EXP', '/etc/stella/zapret/lua');
+let fs_expj = fs_exp ? join(' ', fs_exp.args) : '';
+if (fb.ACTIVE_DISCORD == 'ACTIVE_DISCORD_UDP.bin' && fb.tls_google == 'tls_clienthello_www_google_com.bin' &&
+    fs && fs.args[0] == '--filter-udp=443' && index(fsj, '%') < 0 && index(fsj, '"') < 0 &&
+    index(fsj, 'blobs.lua') < 0 && index(fsj, '--hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt') >= 0 &&
+    index(fsj, 'list-general') < 0 && index(fsj, 'ipset-all') < 0 && index(fsj, 'GameFilter') < 0 &&
+    index(fsj, '--hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-flowseal-exclude.txt') >= 0 &&
+    fs.args[length(fs.args) - 1] != '--new' && index(fsj, '--new --new') < 0 && index(fsj, 'winws2') < 0 &&
+    fs_exp && fs_exp.args[0] == '--blob=zero4:0x00000000' &&
+    fs_exp.args[1] == '--lua-init=zero256=string.rep(string.char(0),256)' &&
+    fs_exp.args[2] == '--lua-init=@/etc/stella/zapret/lua/quic-upgrade.lua')
 	passed++;
 else
-	fail(`flowseal_strategy: ${fsj}`);
+	fail(`flowseal2: ${fsj}\nEXP: ${fs_expj}`);
 
-let zv = zms_strategies(readfile('tests/fixtures/zms-strategies.sh'));
-if (length(zv) == 2 && zv[0].name == 'v1' && zv[0].family == 'v' && zv[0].args[0] == '--filter-tcp=443' && length(zv[1].args) > 3)
+let z2 = zms2_catalog(readfile('tests/fixtures/zms-zapret2.uci'));
+let v1j = join(' ', filter(z2.v, (s) => s.name == 'v1')[0]?.args || []);
+let ytj = join(' ', filter(z2.yv, (s) => s.name == 'Yt')[0]?.args || []);
+let dvj = join(' ', z2.dv[0]?.args || []);
+let gvj = join(' ', z2.gv[0]?.args || []);
+if (z2.blobs.blob_stun == 'stun.bin' && z2.blobs.blob_tls_clienthello_www_4pda_to == 'tls_clienthello_www_4pda_to.bin' &&
+    length(z2.v) == 3 && z2.v[0].name == 'V_circular' &&
+    index(v1j, '--filter-tcp=443') >= 0 && index(v1j, '--hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt') >= 0 &&
+    !length(filter(z2.v, (s) => s.name == 'Routerich_v1_chain')) &&
+    length(z2.yv) == 4 && z2.yv[0].name == 'Youtube_circular' && z2.yv[1].name == 'Yt' &&
+    index(ytj, '--new --filter-l3=ipv4 --filter-udp=443') > 0 &&
+    z2.dv[0]?.name == 'Discord_fixed' && index(dvj, '/opt/zapret2/ipset/zapret_hosts_discord.txt') > 0 &&
+    index(dvj, '--new --filter-l3=ipv4 --filter-tcp=2053,2083,2087,2096,8443') > 0 &&
+    z2.voice?.args[0] == '--filter-l3=ipv4' && index(join(' ', z2.voice.args), '--filter-udp=19294-19344,50000-50100') > 0 &&
+    z2.gv[0]?.name == 'games' && index(gvj, '--filter-udp=88,1024-2407') >= 0 &&
+    index(gvj, '--new --filter-l3=ipv4 --filter-tcp=2802,') > 0)
 	passed++;
 else
-	fail(`zms_strategies: ${sprintf('%J', zv)}`);
+	fail(`zms2_catalog: ${sprintf('%J', { v: map(z2.v, (s) => s.name), yv: map(z2.yv, (s) => s.name), dv: z2.dv, voice: z2.voice, gv: z2.gv })}`);
 
-let yv = block_strategies(readfile('tests/fixtures/stryoutube.txt'), 'yv');
-if (length(yv) == 2 && yv[0].name == 'Yv01' && yv[1].name == 'Yv02' && yv[0].args[0] == '--filter-tcp=443')
-	passed++;
-else
-	fail(`block_strategies: ${sprintf('%J', yv)}`);
-
-// Отдельные наборы ZMS — из его скрипта: Dv, блок голоса Discord, игры Gv1–Gv4 (общий TCP-блок,
-// порты PORTS_*, число — из меню fix_GAME), домены Google Play.
+// Старые скрипты ZMS по-прежнему дают домены Google Play и цели проверки YouTube.
 let zms = readfile('tests/fixtures/zms-strategies.sh');
-let dv = zms_discord(zms), voice = zms_discord_voice(zms), gv = zms_games(zms), gpd = zms_gp_domains(zms);
-let gvj = join(' ', gv[1]?.args || []);
-if (length(dv) == 2 && dv[0].name == 'Dv1' && dv[0].family == 'dv' && dv[0].args[0] == '--filter-tcp=2053,2083,2087,2096,8443' &&
-    voice?.family == 'voice' && voice.args[0] == '--filter-udp=19294-19344,50000-50100' && voice.args[length(voice.args) - 1] == '--dpi-desync-repeats=6' &&
-    length(gv) == 4 && gv[0].name == 'Gv1' && gv[0].family == 'gv' && index(gv[0].args[0], '--filter-udp=88,1024-2407') == 0 &&
-    gv[0].args[2] == '--dpi-desync-cutoff=d2' && gv[3].args[5] == '--dpi-desync-cutoff=n4' &&
-    index(gvj, '--new --filter-tcp=2099,') > 0 && index(gvj, '$') < 0 && index(gvj, '#') < 0 && gv[1].args[0] != '--new' &&
-    length(gpd) >= 10 && 'gvt1.com' in gpd && 'play.google.com' in gpd &&
-    !length(zms_games('PORTS_UDP="1"')) && zms_discord_voice('') == null)
-	passed++;
-else
-	fail(`наборы ZMS: ${sprintf('%J', { dv: length(dv), voice, gv: gv[0], gv2: gv[1], n: length(gv), gpd })}`);
-
-// Цели проверки YouTube — из DOMAINS Zapret Manager, по одной на домен второго уровня.
+let gpd = zms_gp_domains(zms);
 let ytt = zms_yt_targets(zms);
-if (sprintf('%J', ytt) == sprintf('%J', [ 'youtu.be', 'youtube.com', 'i.ytimg.com', 'yt3.ggpht.com', 'googleapis.com', 'manifest.googlevideo.com' ]) &&
+if (length(gpd) >= 10 && 'gvt1.com' in gpd && 'play.google.com' in gpd &&
+    sprintf('%J', ytt) == sprintf('%J', [ 'youtu.be', 'youtube.com', 'i.ytimg.com', 'yt3.ggpht.com', 'googleapis.com', 'manifest.googlevideo.com' ]) &&
     !length(zms_yt_targets('нет списка')))
 	passed++;
 else
-	fail(`цели YouTube: ${sprintf('%J', ytt)}`);
+	fail(`ZMS GP/YT: ${sprintf('%J', { gpd, ytt })}`);
 
-// Сборка: YouTube первым, затем Discord и игры, основная — последней.
-let z = compose({ main: [ '--filter-tcp=443', '--dpi-desync=fake' ], yt: { args: [ '--filter-tcp=443', '--hostlist=g.txt' ] },
-	discord: dv[0], voice, games: gv[1], tcp_ports: '80,443', udp_ports: '443' });
+// Сборка Zapret 2: YouTube первым, затем Discord и игры, основная — последней; глобалы --blob/--lua-init в начале.
+let z = compose({ main: [ '--blob=zero4:0x00000000', '--filter-tcp=443', '--lua-desync=fake:blob=zero4' ],
+	yt: z2.yv[1], discord: z2.dv[0], voice: z2.voice, games: z2.gv[0], tcp_ports: '80,443', udp_ports: '443' });
 let zj = join(' ', z.args);
-if (z.args[1] == '--hostlist=g.txt' && z.args[2] == '--new' && z.args[3] == voice.args[0] &&
-    join(' ', slice(z.args, -2)) == '--filter-tcp=443 --dpi-desync=fake' &&
-    index(zj, '--filter-l7=discord,stun') > 0 && index(zj, 'discord.media') > index(zj, '--filter-l7=discord,stun') &&
-    index(zj, '--dpi-desync-cutoff=n2') > 0 && z.args[length(z.args) - 1] != '--new' &&
+if (z.args[0] == '--blob=zero4:0x00000000' && z.args[1] == '--filter-l3=ipv4' &&
+    index(zj, '--hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt') > 0 &&
+    index(zj, '--filter-udp=19294-19344,50000-50100') < index(zj, 'zapret_hosts_discord.txt') &&
+    index(zj, 'zapret_hosts_discord.txt') < index(zj, '2802,2302') &&
+    join(' ', slice(z.args, -2)) == '--filter-tcp=443 --lua-desync=fake:blob=zero4' &&
+    z.args[length(z.args) - 1] != '--new' &&
     index(z.tcp_ports, '2053') >= 0 && index(z.tcp_ports, '25565') >= 0 && z.udp_ports == '88,443,1024-2407,2409-4499,4502-65535' &&
     merge_ports([ '443,80', '1024-2000,1500-3000', '3001', 'x', '1024-65535,443' ]) == '80,443,1024-65535')
 	passed++;
@@ -570,41 +580,72 @@ if (sprintf('%J', compose({ main: [ '--a' ] })) == '{ "args": [ "--a" ], "tcp_po
 else
 	fail('compose без наборов');
 
-// Основная без фильтра раньше забирала все игровые пакеты: после автоподбора
-// неизменённая Gv переставала работать. Специальные профили должны оставаться первыми.
-let broad = compose({ main: [ '--dpi-desync=multisplit' ], discord: dv[0], voice, games: gv[0] });
+// Специальные профили остаются первыми даже при общей основной стратегии.
+let broad = compose({ main: [ '--lua-desync=multisplit:pos=1' ], discord: z2.dv[0], voice: z2.voice, games: z2.gv[0] });
 let broadj = join(' ', broad.args);
-if (broad.args[0] == voice.args[0] &&
-    index(broadj, '--hostlist-domains=discord.media') < index(broadj, gv[0].args[0]) &&
-    broad.args[length(broad.args) - 1] == '--dpi-desync=multisplit')
+if (index(broadj, '--filter-udp=19294-19344,50000-50100') == length('--filter-l3=ipv4 ') &&
+    index(broadj, 'zapret_hosts_discord.txt') < index(broadj, '2802,2302') &&
+    broad.args[length(broad.args) - 1] == '--lua-desync=multisplit:pos=1')
 	passed++;
 else
 	fail(`compose с общей стратегией: ${broadj}`);
 
 // Без основной и YouTube — только порты Discord и игр, веб-трафик в очередь не идёт.
-let zo = compose({ main: [], discord: dv[0], voice }), zn = compose({ main: [] });
-if (zo.tcp_ports == '2053,2083,2087,2096,8443' && zo.udp_ports == '19294-19344,50000-50100' &&
-    index(join(' ', zo.args), 'discord.media') > 0 && !length(zn.args) && zn.tcp_ports == '' && zn.udp_ports == '')
+let zo = compose({ main: [], discord: z2.dv[0], voice: z2.voice }), zn = compose({ main: [] });
+if (zo.tcp_ports == '443,2053,2083,2087,2096,8443' && zo.udp_ports == '19294-19344,50000-50100' &&
+    index(join(' ', zo.args), 'zapret_hosts_discord.txt') > 0 && !length(zn.args) && zn.tcp_ports == '' && zn.udp_ports == '')
 	passed++;
 else
 	fail(`compose без основной: ${sprintf('%J', { zo, zn })}`);
 
-// Своя подделка для игр, подмена путей хостлистов, поиск отсутствующих файлов.
-let zg = compose({ main: [ '--a' ], games: gv[0], games_fake: '/f/stun2.bin' });
-let lz = localize([ '--hostlist=/opt/zapret/ipset/zapret-hosts-google.txt', '--x=1' ], { '/opt/zapret/ipset/zapret-hosts-google.txt': '/etc/stella/zapret/hosts-google.txt' });
-let mf = missing_files([ '--dpi-desync-fake-tls=/a.bin', '--hostlist=/b.txt', '--filter-tcp=443', '--dpi-desync-fake-tls=/a.bin', '--x=/c.bin,/d.bin' ], (f) => f == '/b.txt');
-if (index(join(' ', zg.args), '--dpi-desync-fake-unknown-udp=/f/stun2.bin') > 0 && index(join(' ', zg.args), '--dpi-desync-fake-unknown-udp=/opt/') < 0 &&
+// Своя подделка для игр и голоса Discord (через --blob=stella_*_fake:@...), подмена путей, missing_files, nfqws2_args.
+let zg = compose({ main: [ '--a' ], games: z2.gv[0], games_fake: '/f/stun2.bin', discord: z2.dv[0], voice: z2.voice, discord_fake: '/f/d.bin' });
+let zgj = join(' ', zg.args);
+let lz = localize([ '--hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt', '--x=1' ], { '/opt/zapret2/ipset/zapret-hosts-google.txt': '/etc/stella/zapret/hosts-google.txt' });
+let mf = missing_files([ '--blob=a:@/a.bin', '--lua-init=@/l.lua', '--hostlist=/b.txt', '--filter-tcp=443', '--blob=c:@/a.bin' ], (f) => f == '/b.txt');
+let fake_fs = { '/u/stun.bin': true, '/p/4pda.bin': true, '/p/tls_clienthello_max_ru.bin': true };
+let n2 = nfqws2_args([
+	'--blob=stella_games_fake:@/u/stun.bin',
+	'--lua-desync=tls_client_hello_clone:blob=cloned_tls',
+	'--lua-desync=fake:blob=cloned_tls',
+	'--lua-desync=fake:blob=fake_default_tls',
+	'--lua-desync=fake:blob=0x0F0F0F0F',
+	'--lua-desync=fake:blob=blob_stun',
+	'--lua-desync=fakeddisorder:pos=1:pattern=blob_tls_clienthello_www_4pda_to:seqovl_pattern=blob_tls_clienthello_max_ru.bin',
+	'--lua-desync=quic_upgrade',
+	'--lua-desync=wssize_compensate'
+], { qnum: 202, fwmark: 0x40000000, lua_gc: 300, lua_dir: '/opt/zapret2/lua', lua_user_dir: '/etc/stella/zapret/lua',
+     fake_user_dir: '/u', fake_pkg_dir: '/p', blobs: z2.blobs, exists: (f) => !!fake_fs[f] });
+let n2j = join(' ', n2.args || []);
+let n2_old = nfqws2_args([ '--filter-tcp=443', '--dpi-desync=fake' ], { qnum: 202 });
+if (index(zgj, '--blob=stella_games_fake:@/f/stun2.bin') >= 0 && index(zgj, '--blob=stella_discord_fake:@/f/d.bin') >= 0 &&
+    index(zgj, 'blob=stella_games_fake:repeats=10') > 0 && index(zgj, 'seqovl_pattern=stella_games_fake') > 0 &&
+    index(zgj, 'blob=stella_discord_fake:repeats=6') > 0 &&
     lz[0] == '--hostlist=/etc/stella/zapret/hosts-google.txt' && lz[1] == '--x=1' &&
-    sprintf('%J', mf) == '[ "/a.bin" ]')
+    sprintf('%J', mf) == '[ "/a.bin", "/l.lua" ]' &&
+    n2.args[0] == '--qnum=202' && n2.args[1] == '--fwmark=0x40000000' && n2.args[2] == '--lua-gc=300' &&
+    index(n2j, '--bind-fix4') > 0 && index(n2j, '--ipcache-hostname') > 0 && index(n2j, '--user=daemon') > 0 &&
+    index(n2j, '--lua-init=@/opt/zapret2/lua/zapret-lib.lua') > 0 &&
+    index(n2j, '--lua-init=@/opt/zapret2/lua/zapret-auto.lua') > 0 &&
+    index(n2j, '--lua-init=@/etc/stella/zapret/lua/quic-upgrade.lua') > 0 &&
+    index(n2j, '--lua-init=@/etc/stella/zapret/lua/wssize-compensate.lua') > 0 &&
+    index(n2j, '--blob=blob_stun:@/u/stun.bin') > 0 &&
+    index(n2j, '--blob=blob_tls_clienthello_www_4pda_to:@/p/4pda.bin') > 0 &&
+    index(n2j, '--blob=blob_tls_clienthello_max_ru:@/p/tls_clienthello_max_ru.bin') > 0 &&
+    index(n2j, 'seqovl_pattern=blob_tls_clienthello_max_ru ') >= 0 &&
+    index(n2j, '--blob=cloned_tls') < 0 && index(n2j, '--blob=fake_default_tls') < 0 && index(n2j, '--blob=0x0F0F0F0F') < 0 &&
+    index(n2j, '--blob=blob_stun') < index(n2j, '--lua-desync=') &&
+    n2_old.error != null)
 	passed++;
 else
-	fail(`games_fake/localize/missing_files: ${sprintf('%J', { zg: zg.args, lz, mf })}`);
+	fail(`nfqws2_args/games_fake/missing_files: ${sprintf('%J', { zgj, lz, mf, n2, n2_old })}`);
 
 // Исключения Zapret: свой сет и проверка до пометки соединения.
 let nz = nft_script({ lan_ifnames: [ 'br-lan' ], tproxy_port: 1, default_action: 'zapret', lists: [], devices: [],
 	zapret: { qnum: 202, tcp_ports: '443', udp_ports: '443' } });
 let nn = nft_script({ lan_ifnames: [ 'br-lan' ], tproxy_port: 1, default_action: 'direct', lists: [], devices: [], zapret: null });
-if (index(nz, 'set zapret_excl {') > 0 && index(nz, 'ip daddr @zapret_excl update @zapret_excl { ip daddr } accept\n\t\tct mark set') > 0 && index(nn, 'zapret_excl') < 0)
+if (index(nz, 'set zapret_excl {') > 0 && index(nz, 'ip daddr @zapret_excl update @zapret_excl { ip daddr } accept\n\t\tct mark set') > 0 &&
+    index(nz, 'udp sport { 443 } ct reply packets 1-3 queue flags bypass to 202') > 0 && index(nn, 'zapret_excl') < 0 && index(nn, 'zapret_predefrag') < 0)
 	passed++;
 else
 	fail(`исключения zapret:\n${nz}`);
@@ -617,20 +658,6 @@ if (index(n6, 'chain ipv6_block {') > 0 && index(n6, 'oifname { "br-lan" } retur
 	passed++;
 else
 	fail(`ipv6_block:\n${n6}`);
-
-// Подделка для голоса Discord заменяет оба файла голосового блока.
-let zd = join(' ', compose({ main: [ '--a' ], discord: dv[0], voice, discord_fake: '/f/x.bin' }).args);
-if (index(zd, '--dpi-desync-fake-discord=/f/x.bin') > 0 && index(zd, '--dpi-desync-fake-stun=/f/x.bin') > 0 && index(zd, 'stun.bin --dpi-desync-repeats=6') < 0)
-	passed++;
-else
-	fail(`discord_fake: ${zd}`);
-
-// «--ключ значение» через пробел (Yv06 в каталоге ZMS) → «--ключ=значение».
-let ya = block_strategies('#Yx\n--dpi-desync=fake\n--dpi-desync-autottl 2:2-12\n--new\n', 'yv')[0]?.args || [];
-if (ya[1] == '--dpi-desync-autottl=2:2-12' && ya[0] == '--dpi-desync=fake' && ya[2] == '--new')
-	passed++;
-else
-	fail(`norm_arg: ${join(' ', ya)}`);
 
 // Автоподбор по категориям: «main» — v и fs без YouTube, «yv» — только YouTube и без
 // текущей основной; Discord и игры не проверяются никогда.
@@ -665,10 +692,10 @@ if (sprintf('%J', se) == '{ "ok": 4, "n": 5, "ms": 120, "jit": 12 }' && stab_ent
 else
 	fail(`стабильность узлов: ${sprintf('%J', se)}`);
 
-// Только игры (умолчание): в очередь — только игровые порты из блока Gv1.
-let zgo = compose({ main: [], games: gv[0] });
+// Только игры (умолчание): в очередь — только игровые порты из блока games.
+let zgo = compose({ main: [], games: z2.gv[0] });
 if (zgo.udp_ports == '88,1024-2407,2409-4499,4502-19293,19345-49999,50101-65535' && index(zgo.tcp_ports, '25565') >= 0 &&
-    index(zgo.tcp_ports, '443') < 0 && zgo.args[0] == gv[0].args[0])
+    index(zgo.tcp_ports, '443') < 0 && zgo.args[0] == z2.gv[0].args[0])
 	passed++;
 else
 	fail(`только игры: ${sprintf('%J', zgo)}`);

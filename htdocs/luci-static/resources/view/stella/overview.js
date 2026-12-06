@@ -124,8 +124,8 @@ return view.extend({
 			[ _('без nftset'), btn('dnsmasq', _('Установить dnsmasq-full')), E('span', { 'class': 'st-bad' }, _('без него списки не работают')) ]));
 
 		// Установить можно и без проверки: версию из последнего релиза узнает сама установка.
-		const zr = info ? info.zapret : { installed: inst.zapret };
-		rows.push(...sui.kv('zapret', zr.installed ? [ ver(zr.installed), ...state('zapret', zr) ] :
+		const zr = info ? info.zapret : { installed: inst.zapret2 };
+		rows.push(...sui.kv('zapret2', zr.installed ? [ ver(zr.installed), ...state('zapret', zr) ] :
 			[ _('не установлен'), btn('zapret', zr.latest ? _('Установить %s').format(ver(zr.latest)) : _('Установить')) ]));
 
 		// mwan3 — для резервного канала на «Серверах». Ставится nftables-версия с GitHub (3.x): из
@@ -171,7 +171,7 @@ return view.extend({
 	},
 
 	handleInstall(what) {
-		if (!confirm({ xray: _('Обновить xray-core? Служба перезапустится.'), zapret: _('Установить или обновить zapret?'),
+		if (!confirm({ xray: _('Обновить xray-core? Служба перезапустится.'), zapret: _('Установить или обновить zapret2?'),
 			mwan3: _('Установить mwan3 (nftables) и luci-app-mwan3? Настройки сохранятся.'),
 			dnsmasq: _('Заменить dnsmasq на dnsmasq-full? DNS пропадёт на несколько секунд.') }[what] || _('Установить новую версию Stella?')))
 			return;
