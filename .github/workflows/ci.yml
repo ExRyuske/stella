@@ -160,7 +160,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: sdk
-          key: openwrt-sdk-v1-${{ env.SDK_TARGET }}-${{ env.OPENWRT }}-${{ steps.sdk-week.outputs.week }}
+          key: openwrt-sdk-v2-${{ env.SDK_TARGET }}-${{ env.OPENWRT }}-${{ steps.sdk-week.outputs.week }}
 
       # SDK ищет пакеты в подкаталогах фида, а у нас пакет — корень репозитория.
       # Поэтому фид собирается рядом: каталог с Makefile, root/ и htdocs/.
@@ -239,7 +239,7 @@ jobs:
             [ -z "$bad" ] || { echo "в пакете файлы с записью для всех:"; echo "$bad"; exit 1; }
             find bin -name "luci-app-stella*.apk" -exec cp {} /out/ \;
             if [ "$SDK_CACHE_HIT" != "true" ]; then
-              rm -rf feeds/*/.git dl bin tmp build_dir/target-* feeds/stella feeds/stella.* package/feeds/stella .config .config.old
+              rm -rf feeds/*/.git dl bin tmp build_dir/target-*/luci-app-stella* feeds/stella feeds/stella.* package/feeds/stella .config .config.old
             fi
           '
           if [ "$SDK_CACHE_HIT" != "true" ]; then
