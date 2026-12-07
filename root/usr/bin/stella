@@ -408,8 +408,9 @@ function github_release(repo, asset) {
 }
 
 function router_arch() {
-	return trim(cmd_out('apk --print-arch 2>/dev/null')) ||
-		match(readfile('/etc/openwrt_release') || '', /DISTRIB_ARCH=['"]?([A-Za-z0-9_+-]+)/)?.[1] || null;
+	return trim(split(readfile('/etc/apk/arch') || '', /\r?\n/)[0] || '') ||
+		match(readfile('/etc/openwrt_release') || '', /DISTRIB_ARCH=['"]?([A-Za-z0-9_+-]+)/)?.[1] ||
+		trim(cmd_out('apk --print-arch 2>/dev/null')) || null;
 }
 
 function esc_re(s) {
@@ -434,7 +435,7 @@ function cmd_upgrade(what) {
 	system(`mkdir -p ${shq(RUN_DIR)}`);
 	let arch = router_arch(), a_re = arch ? esc_re(arch) : null;
 	let rel_stella = () => github_release(REPO, /^luci-app-stella[-_].*\.apk$/);
-	let rel_zapret = () => a_re ? github_release(ZAPRET_REPO, [ regexp(`^zapret2_${a_re}\\.apk$`), ...(match(arch, /^aarch64/) ? [ /^zapret2_aarch64_generic\.apk$/ ] : []) ]) : null;
+	let rel_zapret = () => a_re ? github_release(ZAPRET_REPO, regexp(`^zapret2_${a_re}\\.apk$`)) : null;
 	let rel_mwan3 = () => a_re ? github_release(MWAN3_REPO, regexp(`^mwan3_.*_${a_re}\\.apk$`)) : null;
 
 	if (what == 'check' || !what) {
