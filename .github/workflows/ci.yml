@@ -149,18 +149,21 @@ jobs:
           test -n "$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - id: sdk-week
-        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - id: sdk-ver
+        run: |
+          branch="${OPENWRT#openwrt-}"
+          ver="$(curl -fsSL https://downloads.cdn.openwrt.org/releases/ | grep -oE "href=\"${branch}\.[0-9]+/\"" | sed 's/href="//;s/\/"//' | sort -V | tail -n 1 || true)"
+          echo "ver=${ver:-${branch}-SNAPSHOT}" >> "$GITHUB_OUTPUT"
 
       # Подготовленный SDK (распакованный архив, фиды без .git и собранные хост-инструменты
-      # luci-base: jsmin, po2lmo, lua) кэшируется на неделю — на повторных прогонах сборка
-      # пакета занимает секунды вместо 6+ минут.
+      # luci-base: jsmin, po2lmo, lua) кэшируется до выхода следующего точечного релиза OpenWrt —
+      # на повторных прогонах сборка пакета занимает секунды вместо нескольких минут.
       - name: sdk cache
         id: sdk-cache
         uses: actions/cache@v6
         with:
           path: sdk
-          key: openwrt-sdk-v2-${{ env.SDK_TARGET }}-${{ env.OPENWRT }}-${{ steps.sdk-week.outputs.week }}
+          key: openwrt-sdk-v2-${{ env.SDK_TARGET }}-${{ steps.sdk-ver.outputs.ver }}
 
       # SDK ищет пакеты в подкаталогах фида, а у нас пакет — корень репозитория.
       # Поэтому фид собирается рядом: каталог с Makefile, root/ и htdocs/.
@@ -201,7 +204,8 @@ jobs:
           # SDK (~250 МБ) образ докачивает сам (setup.sh, wget) — берём с downloads.openwrt.org
           # (CDN, с проверкой подписи и контрольной суммы). На повторных прогонах /sdk уже готов
           # из кэша, а отключение CONFIG_ALL_KMODS убирает сборку сотен лишних kmod-*.
-          docker run --rm -e UPSTREAM_URL=https://downloads.openwrt.org \
+          docker run --rm -e UPSTREAM_URL=https://downloads.cdn.openwrt.org \
+            -e VERSION_PATH="releases/${{ steps.sdk-ver.outputs.ver }}" \
             -e SDK_CACHE_HIT="$SDK_CACHE_HIT" \
             -v "$PWD/feed:/feed:ro" -v "$PWD/out:/out" -v "$PWD/sdk:/sdk" "$IMG" bash -ec '
             cd /sdk
