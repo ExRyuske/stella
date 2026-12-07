@@ -377,16 +377,43 @@ function newer(a, b) {
 	return false;
 }
 
+function pick_asset(list, asset) {
+	let pats = (type(asset) == 'array') ? asset : [ asset ];
+	for (let p in pats) {
+		let a = filter(list || [], (x) => match(x?.name || '', p))[0];
+		if (a)
+			return a;
+	}
+	return null;
+}
+
 function github_release(repo, asset) {
 	let rel = try_json(fetch_any(`https://api.github.com/repos/${repo}/releases/latest`, 'stella') ?? 'null');
-	if (type(rel) != 'object' || !rel.tag_name)
+	if (type(rel) == 'object' && rel.tag_name) {
+		let a = pick_asset(rel.assets, asset);
+		return { tag: rel.tag_name, url: rel.html_url, notes: rel.body || '', file: a?.browser_download_url, api: a?.url };
+	}
+	let html = fetch_any(`https://github.com/${repo}/releases/latest`);
+	let tag = match(html || '', /\/releases\/expanded_assets\/([^"\/?#]+)/)?.[1] ||
+		match(html || '', /\/releases\/tag\/([^"\/?#]+)/)?.[1];
+	if (!tag)
 		return null;
-	let a = filter(rel.assets || [], (x) => match(x?.name || '', asset))[0];
-	return { tag: rel.tag_name, url: rel.html_url, notes: rel.body || '', file: a?.browser_download_url, api: a?.url };
+	let ahtml = fetch_any(`https://github.com/${repo}/releases/expanded_assets/${tag}`);
+	if (ahtml == null)
+		return null;
+	let list = map(match(ahtml, /href="(\/[^"]+\/releases\/download\/[^"\/]+\/([^"\/]+))"/g) || [],
+		(m) => ({ name: m[2], browser_download_url: `https://github.com${m[1]}` }));
+	let a = pick_asset(list, asset);
+	return { tag, url: `https://github.com/${repo}/releases/tag/${tag}`, notes: '', file: a?.browser_download_url, api: null };
 }
 
 function router_arch() {
-	return trim(cmd_out('apk --print-arch 2>/dev/null')) || null;
+	return trim(cmd_out('apk --print-arch 2>/dev/null')) ||
+		match(readfile('/etc/openwrt_release') || '', /DISTRIB_ARCH=['"]?([A-Za-z0-9_+-]+)/)?.[1] || null;
+}
+
+function esc_re(s) {
+	return replace(`${s || ''}`, /[^A-Za-z0-9_-]/g, (c) => `\\${c}`);
 }
 
 function mwan3_nft(ver) {
@@ -405,10 +432,10 @@ function rel_entry(installed, rel, strip_v, can, err) {
 
 function cmd_upgrade(what) {
 	system(`mkdir -p ${shq(RUN_DIR)}`);
-	let arch = router_arch();
+	let arch = router_arch(), a_re = arch ? esc_re(arch) : null;
 	let rel_stella = () => github_release(REPO, /^luci-app-stella[-_].*\.apk$/);
-	let rel_zapret = () => arch ? github_release(ZAPRET_REPO, regexp(`^zapret2_${arch}\\.apk$`)) : null;
-	let rel_mwan3 = () => arch ? github_release(MWAN3_REPO, regexp(`^mwan3_.*_${arch}\\.apk$`)) : null;
+	let rel_zapret = () => a_re ? github_release(ZAPRET_REPO, [ regexp(`^zapret2_${a_re}\\.apk$`), ...(match(arch, /^aarch64/) ? [ /^zapret2_aarch64_generic\.apk$/ ] : []) ]) : null;
+	let rel_mwan3 = () => a_re ? github_release(MWAN3_REPO, regexp(`^mwan3_.*_${a_re}\\.apk$`)) : null;
 
 	if (what == 'check' || !what) {
 		let apk_flag = `${RUN_DIR}/apk-update.${PROC_TAG}`;
@@ -433,8 +460,12 @@ function cmd_upgrade(what) {
 
 	if (what == 'stella') {
 		let rel = rel_stella();
-		if (!rel?.file) {
-			warn('в последнем релизе нет пакета\n');
+		if (!rel) {
+			warn('не удалось получить релиз Stella с GitHub (нет сети или лимит API)\n');
+			return 1;
+		}
+		if (!rel.file) {
+			warn(`в последнем релизе Stella (${rel.tag}) нет пакета .apk\n`);
 			return 1;
 		}
 		let apk = `/tmp/luci-app-stella.${PROC_TAG}.apk`, body = fetch_asset(rel);
@@ -489,9 +520,17 @@ function cmd_upgrade(what) {
 		}
 	}
 	else if (what == 'zapret') {
+		if (!arch) {
+			warn('не удалось определить архитектуру роутера\n');
+			return 1;
+		}
 		let zr = rel_zapret();
-		if (!zr?.file) {
-			warn('в последнем релизе zapret2 нет пакета для этого роутера\n');
+		if (!zr) {
+			warn('не удалось получить релиз zapret2 с GitHub (нет сети или лимит API)\n');
+			return 1;
+		}
+		if (!zr.file) {
+			warn(`в последнем релизе zapret2 (${zr.tag}) нет пакета для архитектуры ${arch}\n`);
 			return 1;
 		}
 		let apk = `/tmp/zapret2.${PROC_TAG}.apk`, body = fetch_asset(zr);
@@ -515,9 +554,17 @@ function cmd_upgrade(what) {
 		system('/usr/share/stella/migrate.sh --drop-zapret1 >/dev/null 2>&1');
 	}
 	else if (what == 'mwan3') {
+		if (!arch) {
+			warn('не удалось определить архитектуру роутера\n');
+			return 1;
+		}
 		let mr = rel_mwan3();
-		if (!mr?.file) {
-			warn('в последнем релизе mwan3 (nftables) нет пакета для этого роутера\n');
+		if (!mr) {
+			warn('не удалось получить релиз mwan3 с GitHub (нет сети или лимит API)\n');
+			return 1;
+		}
+		if (!mr.file) {
+			warn(`в последнем релизе mwan3 (${mr.tag}) нет пакета для архитектуры ${arch}\n`);
 			return 1;
 		}
 		let lr = github_release(MWAN3_LUCI_REPO, /^luci-app-mwan3_.*\.apk$/);
