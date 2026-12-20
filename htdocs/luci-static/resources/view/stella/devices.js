@@ -32,7 +32,7 @@ function label(d) {
 
 return view.extend({
 	load() {
-		return sui.need(23).then(() => Promise.all([ sui.devices(), callLists(), callSettings(), callNetDevices().catch(() => ({})) ]));
+		return sui.need(24).then(() => Promise.all([ sui.devices(), callLists(), callSettings(), callNetDevices().catch(() => ({})) ]));
 	},
 
 	// Интерфейсы LAN, с которых перехватывается трафик (обычно br-lan; гостевая сеть — отдельный мост).

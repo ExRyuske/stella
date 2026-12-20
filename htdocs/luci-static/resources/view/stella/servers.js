@@ -80,7 +80,7 @@ return view.extend({
 	open: null,
 
 	load() {
-		return sui.need(23).then(() => Promise.all([ callNodes(), callSettings() ]));
+		return sui.need(24).then(() => Promise.all([ callNodes(), callSettings() ]));
 	},
 
 	refresh() {
@@ -488,7 +488,8 @@ return view.extend({
 				'input': (ev) => { this.filter = ev.target.value; this.renderGroups(); }
 			}),
 			this.busyBox,
-			smallBtn(_('Проверить задержку всех'), _('Проверить задержку всех узлов'), () => this.handlePing([]), 'cbi-button-action')
+			smallBtn(_('Проверить задержку всех'), _('Проверить задержку всех узлов'), () => this.handlePing([]), 'cbi-button-action'),
+			smallBtn(_('Добавить'), _('Добавить подписку или ссылки'), () => this.showAdd(), 'cbi-button-add')
 		]);
 
 		this.renderAll();
@@ -500,8 +501,7 @@ return view.extend({
 			E('h2', {}, _('Серверы')),
 			sui.section(null, this.currentBox),
 			bar,
-			this.groupsBox,
-			sui.create(_('Добавить'), () => this.showAdd())
+			this.groupsBox
 		]);
 	},
 

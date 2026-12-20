@@ -29,7 +29,7 @@ function ver(v) {
 
 return view.extend({
 	load() {
-		return sui.need(23).then(() => Promise.all([ callStatus(), callSettings(), callUpdateInfo() ]));
+		return sui.need(24).then(() => Promise.all([ callStatus(), callSettings(), callUpdateInfo() ]));
 	},
 
 	renderStatus(st) {
@@ -96,7 +96,7 @@ return view.extend({
 	},
 
 	save(values) {
-		return sui.saveSettings(values).then((ok) => ok && ui.addTimeLimitedNotification(null, E('p', {}, _('Применено.')), 3000, 'info'));
+		return sui.saveSettings(values);
 	},
 
 	/* обновления */

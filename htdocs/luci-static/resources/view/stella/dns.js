@@ -41,7 +41,7 @@ function title(c) {
 return view.extend({
 
 	load() {
-		return sui.need(23).then(() => Promise.all([ callInfo(), callSettings() ]));
+		return sui.need(24).then(() => Promise.all([ callInfo(), callSettings() ]));
 	},
 
 	// Сервер — названием из каталога и адресом.

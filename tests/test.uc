@@ -7,11 +7,11 @@ import { writefile, unlink, readfile } from 'fs';
 import { parse, decode } from 'stella.uri';
 import { build_config } from 'stella.xray';
 import { as_array, shq, stab_entry, stab_better, best_node, read_json, url_host } from 'stella.core';
-import { parse_list, parse_srs, itdog_catalog, list_overlaps } from 'stella.lists';
+import { parse_list, parse_entries, list_sources, parse_srs, itdog_catalog, list_overlaps } from 'stella.lists';
 import { doh_catalog, dns_query, dns_answer, resolv_servers, doh_url } from 'stella.dns';
 import { warp_link, random_endpoints, iso_time, trace_info, warp_better, warp_data_parse, warp_data_reset, WARP_DATA } from 'stella.warp';
 import { nft_script, dnsmasq_conf, restore_script } from 'stella.firewall';
-import { flowseal_blobs, flowseal_strategy, zms2_catalog, compose, nfqws2_args, merge_ports, zms_gp_domains, zms_yt_targets, localize, missing_files, test_list } from 'stella.zapret';
+import { flowseal_blobs, flowseal_strategy, zms2_catalog, compose, nfqws2_args, needs_tcp_ts, merge_ports, zms_gp_domains, zms_yt_targets, localize, missing_files, test_list } from 'stella.zapret';
 
 const UUID = '48b4e5f1-00ed-4c06-aa7d-e8890e1dcc5d';
 const PBK = 'VaUOAQYUQAmBLwQ0NproXnB1vR_YNA9e3Pa9ghS72BY';
@@ -824,6 +824,81 @@ if (index(inv_nft, 'list_bad') < 0 &&
 	passed++;
 else
 	fail(`regression checks: ${sprintf('%J', { v6_direct, inv_len: length(inv_nft) })}`);
+
+// Комментарии (# и //) в списках и ссылки на списки внутри entry.
+let cpl = parse_list(join('\n', [
+	'# заголовок',
+	'// ещё комментарий',
+	'example.com # сайт с заметкой',
+	'foo.org // второй формат',
+	'https://bar.example.com/path?a=1 // ссылка с комментом',
+	'https://baz.example.com/page#frag'
+]));
+let cpe = parse_entries([
+	'# Игры',
+	'// заметка',
+	'game.example.com # игровой сайт',
+	'203.0.113.0/24 // подсеть',
+	'https://example.com/list.lst # список',
+	'https://raw.githubusercontent.com/org/repo/main/a.lst // raw'
+]);
+let csrc = list_sources({
+	url: [ 'https://example.com/list.lst # дубль', 'https://example.com/other.txt // второй' ],
+	entry: [
+		'# заголовок',
+		'https://example.com/list.lst # дубль',
+		'https://example.com/extra.srs // набор',
+		'game.example.com # сайт'
+	],
+	geo: [ 'geosite:youtube' ]
+});
+if (sprintf('%J', cpl.domains) == '[ "bar.example.com", "baz.example.com", "example.com", "foo.org" ]' &&
+    sprintf('%J', cpe.domains) == '[ "game.example.com" ]' &&
+    sprintf('%J', cpe.cidrs) == '[ "203.0.113.0/24" ]' &&
+    length(csrc) == 4 &&
+    csrc[0] == 'https://example.com/list.lst' &&
+    csrc[1] == 'https://example.com/other.txt' &&
+    csrc[2] == 'https://example.com/extra.srs' &&
+    match(csrc[3], /geosite-youtube\.srs$/) != null)
+	passed++;
+else
+	fail(`comments/list_sources: ${sprintf('%J', { cpl, cpe, csrc })}`);
+
+// POSTNAT/PRENAT хуки и приоритет игровых портов перед @zapret_excl; порты special и проверка tcp_ts.
+let gnft = nft_script({
+	lan_ifnames: [ 'br-lan' ], tproxy_port: 10812, default_action: 'direct',
+	lists: [], devices: [],
+	zapret: {
+		qnum: 202, tcp_ports: '80,443,7777-7778', udp_ports: '443,1024-65535',
+		games_tcp: '7777-7778', games_udp: '1024-65535',
+		special: { qnum: 203, tcp_ports: '443,7777-7778', udp_ports: '1024-65535', games_tcp: '7777-7778', games_udp: '1024-65535' }
+	}
+});
+let az = split(split(gnft, 'chain act_zapret {')[1], '\n\t}')[0];
+let asp = split(split(gnft, 'chain act_special {')[1], '\n\t}')[0];
+let yonly = compose({ main: [], yt: { name: 'Yv01', family: 'yv', args: [ '--filter-l3=ipv4', '--filter-tcp=443', '--filter-l7=tls' ] } });
+let ts_on = join(' ', nfqws2_args([ '--filter-tcp=443', '--lua-desync=fake:blob=fake_default_tls:tcp_ts=-600000' ], { qnum: 202 }).args || []);
+let ts_off = join(' ', nfqws2_args([ '--filter-tcp=443', '--lua-desync=multisplit:pos=1' ], { qnum: 202 }).args || []);
+if (index(gnft, 'chain zapret_out {\n\t\ttype filter hook postrouting priority srcnat + 1;') > 0 &&
+    index(gnft, 'chain special_out {\n\t\ttype filter hook postrouting priority srcnat + 1;') > 0 &&
+    index(gnft, 'chain zapret_in {\n\t\ttype filter hook prerouting priority dstnat - 1;') > 0 &&
+    index(gnft, 'chain special_in {\n\t\ttype filter hook prerouting priority dstnat - 1;') > 0 &&
+    index(az, 'tcp dport { 7777-7778 } ct mark set ct mark | 0x00200000 accept') > 0 &&
+    index(az, 'udp dport { 1024-65535 } ct mark set ct mark | 0x00200000 accept') < index(az, '@zapret_excl') &&
+    index(asp, 'tcp dport { 7777-7778 } ct mark set ct mark | 0x00400000 accept') > 0 &&
+    index(asp, 'udp dport { 1024-65535 } ct mark set ct mark | 0x00400000 accept') < index(asp, '@zapret_excl') &&
+    yonly.tcp_ports == '443' && yonly.udp_ports == '' &&
+    index(ts_on, 'rawsend_dissect_segmented') < 0 &&
+    index(ts_off, 'rawsend_dissect_segmented') < 0 &&
+    needs_tcp_ts([ '--lua-desync=fake:blob=blob_stun:tcp_ts=-600000' ]) &&
+    needs_tcp_ts('#test\n--lua-desync=hostfakesplit:host=google.com:tcp_ts=-600000') &&
+    !needs_tcp_ts([ '--lua-desync=hostfakesplit:host=ozon.ru:tcp_ts=-600000:tcp_md5' ]) &&
+    !needs_tcp_ts([ '--lua-desync=fake:blob=x:tcp_ts=-600000:badsum' ]) &&
+    !needs_tcp_ts([ '--lua-desync=fake:blob=x:tcp_ts_up' ]) &&
+    !needs_tcp_ts([ '--lua-desync=multisplit:pos=1' ]))
+	passed++;
+else
+	fail(`zapret games/postnat/tcp_ts: ${sprintf('%J', { yonly, has_ts: index(ts_on, 'rawsend_dissect_segmented'), az, asp })}`);
 
 print(`passed: ${passed}, failed: ${failed}\n`);
 exit(failed ? 1 : 0);

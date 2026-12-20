@@ -25,6 +25,7 @@ window.addEventListener('uci-loaded', (ev) => { if (writing) ev.stopPropagation(
 
 // Правки конфига идут по одной: следующая ждёт, пока прежняя дойдёт до роутера.
 let queue = Promise.resolve();
+let toast = null;
 
 // Что вводится руками (свой вариант в списке, поле портов): [ настройки, вид значения, сообщение ].
 const CHECKS = [
@@ -35,7 +36,7 @@ const CHECKS = [
 // Версия модуля. LuCI запрашивает его по адресу со своей версией, а не Stella, и uhttpd не
 // запрещает кэш: после обновления Stella браузер может днями брать прежний модуль из кэша.
 // Страницы вызывают need() с нужной им версией; повышать, когда страницам нужно новое отсюда.
-const API = 23;
+const API = 24;
 
 // Расписания в часах — одни для всех: подписки, списки, подбор узла, автообновление.
 const HOURS = [ [ '0', _('вручную') ], [ '1', _('каждый час') ], [ '3', _('каждые 3 ч') ], [ '6', _('каждые 6 ч') ],
@@ -160,7 +161,7 @@ return baseclass.extend({
 
 	// Пояснение под значением — как у полей форм LuCI.
 	hint(text) {
-		return E('div', { 'class': 'cbi-value-description' }, [ text ]);
+		return E('div', { 'class': 'cbi-value-description' }, [].concat(text));
 	},
 
 	// Раздел страницы, как у форм LuCI: cbi-section, заголовок h3 внутри.
@@ -230,6 +231,12 @@ return baseclass.extend({
 		ui.addNotification(title, E('pre', { 'style': 'white-space:pre-wrap' }, [ text ]), type || 'info');
 	},
 
+	applied() {
+		if (toast && toast.parentNode)
+			toast.parentNode.removeChild(toast);
+		toast = ui.addTimeLimitedNotification(null, E('p', {}, _('Применено.')), 3000, 'info');
+	},
+
 	poll(owner, key, busy, fn, sec) {
 		if (busy && !owner[key]) {
 			owner[key] = () => fn();
@@ -289,7 +296,7 @@ return baseclass.extend({
 	// reload-триггер procd. Перед правкой конфиг перечитывается: его меняет и сам роутер (подбор
 	// узла, WARP, автоподбор Zapret). fn вернула false — ничего не пишется. Промис — записано ли;
 	// ошибка — уведомлением.
-	edit(fn) {
+	edit(fn, opts) {
 		const res = queue.then(() => {
 			writing = true;
 			uci.unload('stella');
@@ -302,6 +309,8 @@ return baseclass.extend({
 				return callRevert('stella').catch(() => null).then(() => false);
 			}).then((ok) => {
 				writing = false;
+				if (ok && !(opts && opts.silent))
+					this.applied();
 				return ok;
 			});
 		queue = res;

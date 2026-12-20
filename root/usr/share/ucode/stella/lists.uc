@@ -19,13 +19,23 @@ function norm_cidr(s) {
 	return m[2] ? `${m[1]}${m[2]}` : m[1];
 }
 
+function strip_comment(line) {
+	line = trim(replace(line || '', /#.*$/, ''));
+	return trim(replace(line, /(^|[ \t]+)\/\/.*$/, ''));
+}
+
+function is_list_url(s) {
+	return match(s, /^https?:\/\/[^ \t]+\.(lst|list|txt|conf|yaml|yml|srs)(\?[^ \t]*)?$/i) != null ||
+		match(s, /^https?:\/\/raw\.githubusercontent\.com\/[^ \t]+$/i) != null;
+}
+
 // Возвращает { domains: [...], cidrs: [...] } без повторов.
 export function parse_list(text) {
 	let domains = {}, cidrs = {};
 
 	for (let line in split(text || '', /\r?\n/)) {
-		line = trim(replace(line, /#.*$/, ''));
-		if (line == '' || substr(line, 0, 2) == '//' || line == 'payload:')
+		line = strip_comment(line);
+		if (line == '' || line == 'payload:')
 			continue;
 		line = replace(line, /^- +/, '');
 		line = replace(line, /^['"]|['"]$/g, '');
@@ -65,6 +75,16 @@ export function parse_list(text) {
 	}
 
 	return { domains: sort(keys(domains)), cidrs: sort(keys(cidrs)) };
+};
+
+export function parse_entries(entries) {
+	let lines = [];
+	for (let e in as_array(entries)) {
+		let v = strip_comment(e);
+		if (v != '' && !is_list_url(v))
+			push(lines, v);
+	}
+	return parse_list(join('\n', lines));
 };
 
 // Дерево репозитория itdoginfo/allow-domains → [ { group, files } ].
@@ -451,12 +471,37 @@ function merge_uniq(base, extra) {
 	return keys(m);
 }
 
+const GEO_BASE = getenv('STELLA_GEO_BASE') || 'https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/';
+
+export function list_sources(s) {
+	let res = [], seen = {};
+	let add = (u) => {
+		if (u != '' && !seen[u]) {
+			seen[u] = true;
+			push(res, u);
+		}
+	};
+	for (let u in as_array(s.url))
+		add(strip_comment(u));
+	for (let e in as_array(s.entry)) {
+		let v = strip_comment(e);
+		if (is_list_url(v))
+			add(v);
+	}
+	for (let g in as_array(s.geo)) {
+		let m = match(g, /^(geosite|geoip):([a-z0-9@!_.-]+)$/);
+		if (m)
+			add(`${GEO_BASE}rule-set-${m[1]}/${m[1]}-${m[2]}.srs`);
+	}
+	return res;
+};
+
 export function load_lists(c) {
 	let res = [];
 	c.foreach('stella', 'list', (s) => {
 		let path = `${LISTS_DIR}/${s['.name']}.json`;
 		let remote = read_json(path, { domains: [], cidrs: [] });
-		let manual = parse_list(join('\n', as_array(s.entry)));
+		let manual = parse_entries(s.entry);
 		push(res, {
 			id: s['.name'],
 			name: s.name || s['.name'],
@@ -465,6 +510,7 @@ export function load_lists(c) {
 			urls: as_array(s.url),
 			geo: as_array(s.geo),
 			entries: as_array(s.entry),
+			sources: list_sources(s),
 			domains: merge_uniq(remote.domains, manual.domains),
 			cidrs: merge_uniq(remote.cidrs, manual.cidrs),
 			updated: stat(path)?.mtime,
@@ -475,20 +521,9 @@ export function load_lists(c) {
 	return res;
 };
 
-const GEO_BASE = getenv('STELLA_GEO_BASE') || 'https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/';
 const GEO_TREES = getenv('STELLA_GEO_TREES') || 'https://api.github.com/repos/runetfreedom/russia-v2ray-rules-dat/git/trees/release:sing-box/rule-set-';
 const ITDOG_TGZ = getenv('STELLA_ITDOG_TGZ') ?? 'https://codeload.github.com/itdoginfo/allow-domains/tar.gz/refs/heads/main';
 const ITDOG_TREE = getenv('STELLA_ITDOG_TREE') || 'https://api.github.com/repos/itdoginfo/allow-domains/git/trees/main?recursive=1';
-
-export function list_sources(s) {
-	let res = [ ...as_array(s.url) ];
-	for (let g in as_array(s.geo)) {
-		let m = match(g, /^(geosite|geoip):([a-z0-9@!_.-]+)$/);
-		if (m)
-			push(res, `${GEO_BASE}rule-set-${m[1]}/${m[1]}-${m[2]}.srs`);
-	}
-	return res;
-};
 
 function merge_field(parts, key) {
 	let nonempty = filter(parts, (p) => length(p[key]) > 0);

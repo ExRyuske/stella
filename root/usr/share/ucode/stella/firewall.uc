@@ -4,7 +4,7 @@
 
 import { readfile, writefile, unlink, rename, glob, popen, stat } from 'fs';
 import { is_ipv4, shq, try_json, FW_MARK, ZAPRET_MARK, NFQWS_DESYNC_MARK, ROUTE_TABLE, CONF_DIR, TPROXY_PORT, BT_INSPECT_PORT, DNS_PORT, RUN_DIR, LISTS_DIR, ZAPRET_QNUM, PROC_TAG, read_json, load_devices, lan_ifnames, on_backup, wait_until, dnsmasq_nftset, zapret_used, uci, opt } from 'stella.core';
-import { parse_list, load_lists } from 'stella.lists';
+import { parse_entries, load_lists } from 'stella.lists';
 import { dns_fallback, isp_dns } from 'stella.dns';
 import { zapret_exclude_files, zapret_exclude_domains, zapret_ports } from 'stella.zapret';
 
@@ -118,6 +118,19 @@ export function nft_script(opts) {
 		push(out, ...port_jumps(opts.zapret, 'act_zapret'));
 	push(out, `		goto act_${bt_inspect ? 'bt_inspect' : (opts.default_action in [ 'vpn', 'zapret' ]) ? opts.default_action : 'direct'}`, '	}');
 
+	let mark_rules = (mark, z) => {
+		let r = [];
+		let gt = ports(z?.games_tcp), gu = ports(z?.games_udp);
+		if (gt)
+			push(r, `		tcp dport { ${gt} } ct mark set ct mark | ${hex(mark)} accept`);
+		if (gu)
+			push(r, `		udp dport { ${gu} } ct mark set ct mark | ${hex(mark)} accept`);
+		if (opts.zapret)
+			push(r, `		${dns_match('zapret_excl')} accept`);
+		push(r, `		ct mark set ct mark | ${hex(mark)} accept`);
+		return r;
+	};
+
 	push(out, '',
 		'	chain act_vpn {',
 		`		meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:${opts.tproxy_port} meta mark set meta mark | ${hex(FW_MARK)} accept`,
@@ -133,8 +146,7 @@ export function nft_script(opts) {
 		'	}',
 		'',
 		'	chain act_zapret {',
-		...(opts.zapret ? [ `		${dns_match('zapret_excl')} accept` ] : []),
-		`		ct mark set ct mark | ${hex(ZAPRET_MARK)} accept`,
+		...mark_rules(ZAPRET_MARK, opts.zapret),
 		'	}');
 
 	if (bt_inspect)
@@ -146,8 +158,7 @@ export function nft_script(opts) {
 
 	if (opts.zapret?.special)
 		push(out, '', '	chain act_special {',
-			`		${dns_match('zapret_excl')} accept`,
-			'		ct mark set ct mark | 0x00400000 accept', '	}');
+			...mark_rules(0x00400000, opts.zapret.special), '	}');
 
 	if (opts.block_ipv6)
 		push(out, '',
@@ -189,7 +200,7 @@ export function nft_script(opts) {
 		];
 		push(out, '',
 			`	chain ${kind}_out {`,
-			'		type filter hook postrouting priority srcnat - 2; policy accept;',
+			'		type filter hook postrouting priority srcnat + 1; policy accept;',
 			'		ct direction != original return',
 			...guard);
 		if (tcp)
@@ -201,7 +212,7 @@ export function nft_script(opts) {
 		if (tcp || udp) {
 			push(out, '',
 				`	chain ${kind}_in {`,
-				'		type filter hook prerouting priority filter; policy accept;');
+				'		type filter hook prerouting priority dstnat - 1; policy accept;');
 			if (kind == 'zapret')
 				push(out, '		icmp type time-exceeded ct state invalid drop');
 			push(out,
@@ -388,7 +399,8 @@ function fw_up() {
 		let cur = {};
 		for (let l in o.lists) {
 			let st = stat(`${LISTS_DIR}/${l.id}.json`);
-			cur[dns_set(l.id)] = { remote: st ? `${st.mtime}:${st.size}` : '', entries: l.entries };
+			let md = parse_entries(l.entries).domains;
+			cur[dns_set(l.id)] = { remote: st ? `${st.mtime}:${st.size}` : '', entries: md };
 		}
 		if (o.nft.zapret)
 			cur.zapret_excl = {
@@ -422,7 +434,7 @@ function fw_up() {
 	let manual = [];
 	if (!same_nft)
 		for (let l in o.lists)
-			for (let e in parse_list(join('\n', l.entries)).domains)
+			for (let e in parse_entries(l.entries).domains)
 				if (length(manual) < 300)
 					push(manual, e);
 	o = null;

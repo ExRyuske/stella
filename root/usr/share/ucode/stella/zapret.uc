@@ -496,9 +496,16 @@ export function compose(opts) {
 		push(p_args, ...prof);
 	}
 	let tcp = [], udp = [];
-	if (length(opts.main) || opts.yt) {
+	if (length(opts.main)) {
 		push(tcp, opts.tcp_ports || '80,443');
 		push(udp, opts.udp_ports || '443');
+	}
+	if (opts.yt) {
+		let yp = block_ports(opts.yt.args);
+		if (length(yp.tcp) || length(yp.udp))
+			push(extra, ...opts.yt.args);
+		else
+			push(tcp, '443');
 	}
 	let p = block_ports(extra);
 	push(tcp, ...p.tcp);
@@ -625,6 +632,16 @@ function strategy_lines(text) {
 	return res;
 }
 
+export function needs_tcp_ts(args) {
+	let list = (type(args) == 'string') ? strategy_lines(args) : (args || []);
+	for (let a in list)
+		if (substr(a, 0, 13) == '--lua-desync=' &&
+		    match(a, /:tcp_ts=-?[0-9]+(:|$)/) != null &&
+		    match(a, /:(badsum|tcp_md5|tcp_seq=|tcp_ack=|ip_ttl=|ip_autottl=|ip6_ttl=|ip6_autottl=|fool=)/) == null)
+			return true;
+	return false;
+};
+
 function zapret_paths() {
 	let res = {};
 	for (let name, h in HOSTLISTS) {
@@ -687,21 +704,22 @@ function nfqws2_runtime_opts(qnum) {
 	};
 }
 
+function zapret_pick(cat, key, family) {
+	let v = opt('main', key, '');
+	for (let st in cat)
+		if (v != '' && st.family == family && st.name == v)
+			return st;
+	return null;
+}
+
 function zapret_parts(special) {
 	let cat = read_json(`${ZAPRET_DIR}/catalog.json`, []);
-	let pick = (key, family) => {
-		let v = opt('main', key, '');
-		for (let st in cat)
-			if (v != '' && st.family == family && st.name == v)
-				return st;
-		return null;
-	};
 	let z = compose({
 		main: special ? [] : strategy_lines(opt('main', 'zapret_opts', '')),
-		yt: pick('zapret_yt', 'yv'),
-		discord: pick('zapret_discord', 'dv'),
+		yt: zapret_pick(cat, 'zapret_yt', 'yv'),
+		discord: zapret_pick(cat, 'zapret_discord', 'dv'),
 		voice: filter(cat, (st) => st.family == 'voice')[0],
-		games: pick('zapret_games', 'gv'),
+		games: zapret_pick(cat, 'zapret_games', 'gv'),
 		games_fake: opt('main', 'zapret_games_fake', null),
 		discord_fake: opt('main', 'zapret_discord_fake', null),
 		tcp_ports: opt('main', 'zapret_tcp_ports', '80,443'),
@@ -714,8 +732,15 @@ function zapret_parts(special) {
 export function zapret_ports() {
 	let z = zapret_parts();
 	let special = zapret_parts(true);
-	return { tcp_ports: z.tcp_ports, udp_ports: z.udp_ports,
-		special: opt('main', 'default_action', 'direct') == 'direct' && length(special.args) ? { qnum: ZAPRET_QNUM + 1, tcp_ports: special.tcp_ports, udp_ports: special.udp_ports } : null };
+	let cat = read_json(`${ZAPRET_DIR}/catalog.json`, []);
+	let gp = block_ports(zapret_pick(cat, 'zapret_games', 'gv')?.args);
+	let games_tcp = merge_ports(gp.tcp), games_udp = merge_ports(gp.udp);
+	return {
+		tcp_ports: z.tcp_ports, udp_ports: z.udp_ports, games_tcp, games_udp,
+		special: opt('main', 'default_action', 'direct') == 'direct' && length(special.args)
+			? { qnum: ZAPRET_QNUM + 1, tcp_ports: special.tcp_ports, udp_ports: special.udp_ports, games_tcp, games_udp }
+			: null
+	};
 };
 
 export function zapret_exclude_domains() {

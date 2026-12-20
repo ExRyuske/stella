@@ -6,10 +6,10 @@ import { cursor as uci_cursor } from 'uci';
 import { readfile, writefile, unlink, stat, glob } from 'fs';
 import { fnv1a, as_array, shq, url_host, is_ipv4, RUN_DIR, CACHE_DIR, LISTS_DIR, TRACE_URL, DNS_DIR, STAB_PATH, ZAPRET_DIR, ZAPRET_QNUM, ZT_QNUM, ROUTE_TABLE, TIMEOUT, SOCKS_PORT, read_json, cmd_out, is_warp, sub_label, lan_ifnames, xray_pid, task_busy, task_script, mwan3_ifaces, on_backup, dnsmasq_nftset } from 'stella.core';
 import { parse, load_nodes } from 'stella.uri';
-import { parse_list, load_lists, list_overlaps } from 'stella.lists';
+import { parse_entries, load_lists, list_overlaps } from 'stella.lists';
 import { doh_url, dns_chain, dns_fallback, dns_catalog, isp_dns } from 'stella.dns';
 import { dns_set } from 'stella.firewall';
-import { FAKE_DIR } from 'stella.zapret';
+import { FAKE_DIR, needs_tcp_ts } from 'stella.zapret';
 import { trace_info } from 'stella.warp';
 
 function cursor() {
@@ -122,7 +122,7 @@ function first_vpn_list(uci) {
 	uci.foreach('stella', 'list', (s) => {
 		if (found || s.enabled == '0' || (s.action || 'vpn') != 'vpn')
 			return;
-		let manual = parse_list(join('\n', as_array(s.entry))).domains;
+		let manual = parse_entries(s.entry).domains;
 		let path = `${LISTS_DIR}/${s['.name']}.json`, head = readfile(path, 512) || '';
 		let d = manual[0] || match(head, /"domains":[ \t\r\n]*\[[ \t\r\n]*"([^"]+)"/)?.[1] ||
 			read_json(path, null)?.domains?.[0];
@@ -197,7 +197,7 @@ const methods = {
 	add: {
 		args: { text: 'text', name: 'name' },
 		call: function(req) {
-			let uci = cursor(), lines = filter(map(split(req.args?.text || '', /\r?\n/), (l) => trim(l)), (l) => l != '');
+			let uci = cursor(), lines = filter(map(split(req.args?.text || '', /\r?\n/), (l) => trim(l)), (l) => l != '' && substr(l, 0, 1) != '#' && substr(l, 0, 2) != '//');
 			let subs = 0, links = 0, errors = [];
 
 			for (let l in lines) {
@@ -327,13 +327,13 @@ const methods = {
 					s.devices_mode || '', s.mac || '', st?.mtime || 0, st?.size || 0,
 					s.url || '', s.geo || '', s.entry || ''));
 			});
-			let sig = fnv1a(join('\n', sig_parts)), cache_path = `${RUN_DIR}/lists-meta.json`, cached = read_json(cache_path, null);
+			let sig = fnv1a('v2\n' + join('\n', sig_parts)), cache_path = `${RUN_DIR}/lists-meta.json`, cached = read_json(cache_path, null);
 			let lists = (cached?.sig == sig && type(cached.lists) == 'array') ? cached.lists : null;
 			if (!lists) {
 				let all = load_lists(uci), overlaps = list_overlaps(all);
 				lists = map(all, (l) => ({
 					id: l.id, name: l.name, enabled: l.enabled, action: l.action,
-					urls: l.urls, geo: l.geo, entries: l.entries, updated: l.updated,
+					urls: l.urls, geo: l.geo, entries: l.entries, sources: l.sources, updated: l.updated,
 					domains: length(l.domains), cidrs: length(l.cidrs),
 					devices_mode: l.devices_mode, macs: l.macs, overlaps: overlaps[l.id] || []
 				}));
@@ -448,15 +448,34 @@ const methods = {
 	zapret_catalog: {
 		call: function() {
 			let uci = cursor(), cat = read_json(`${ZAPRET_DIR}/catalog.json`, []);
-			let lines = split(uci.get('stella', 'main', 'zapret_opts') || '', '\n');
+			let opts = uci.get('stella', 'main', 'zapret_opts') || '';
+			let lines = split(opts, '\n');
 			let current = uci.get('stella', 'main', 'zapret_strategy') || match(trim(lines[0] || ''), /^#(.+)$/)?.[1] || null;
 			let in_catalog = length(filter(cat, (s) => s.name == current)) > 0;
+			let main_used = (uci.get('stella', 'main', 'default_action') || 'direct') == 'zapret';
+			if (!main_used)
+				uci.foreach('stella', 'list', (s) => {
+					if (s.enabled != '0' && (s.action || 'vpn') == 'zapret')
+						main_used = true;
+				});
+			let tcp_ts = [];
+			if (main_used && needs_tcp_ts(opts))
+				push(tcp_ts, 'Основная');
+			for (let spec in [ [ 'zapret_yt', 'yv', 'YouTube' ], [ 'zapret_discord', 'dv', 'Discord' ], [ 'zapret_games', 'gv', 'Игры' ] ]) {
+				let name = uci.get('stella', 'main', spec[0]) || '';
+				if (name == '')
+					continue;
+				let st = filter(cat, (s) => s.family == spec[1] && s.name == name)[0];
+				if (st && needs_tcp_ts(st.args))
+					push(tcp_ts, spec[2]);
+			}
 			return {
 				strategies: map(filter(cat, (s) => s.family != 'voice'), (s) => ({
 					name: s.name, family: s.family, auto: index(join(' ', s.args || []), 'lua-desync=circular') >= 0
 				})),
 				current,
-				custom: !!uci.get('stella', 'main', 'zapret_opts') && !in_catalog,
+				custom: !!opts && !in_catalog,
+				tcp_ts,
 				results: read_json(`${ZAPRET_DIR}/results.json`, null),
 				fakes: fakes(),
 				missing: read_json(`${RUN_DIR}/zapret-missing.json`, []),

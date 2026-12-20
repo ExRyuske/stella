@@ -79,8 +79,12 @@ function countText(d, c) {
 	return p.join(' · ');
 }
 
+function hasSources(l) {
+	return l.sources ? l.sources.length > 0 : (l.urls.length > 0 || l.geo.length > 0);
+}
+
 function countLabel(l) {
-	return countText(l.domains, l.cidrs) || ((l.urls.length || l.geo.length) ? _('не загружен') : _('пусто'));
+	return countText(l.domains, l.cidrs) || (hasSources(l) ? _('не загружен') : _('пусто'));
 }
 
 function lines(text) {
@@ -102,9 +106,17 @@ function puny(s) {
 	}
 }
 
+function splitComment(s) {
+	const t = String(s || '').trim();
+	if (!t || t[0] == '#' || t.indexOf('//') == 0)
+		return { value: '', comment: t };
+	const m = t.match(/^(.*?)(\s*#.*|\s+\/\/.*)$/);
+	return m ? { value: m[1].trim(), comment: m[2] } : { value: t, comment: '' };
+}
+
 // Ссылка на файл списка (а не на сайт): по расширению или по известному хранилищу.
 function isListUrl(s) {
-	return /^https?:\/\/\S+\.(lst|list|txt|conf|yaml|yml)(\?\S*)?$/i.test(s) || /^https?:\/\/raw\.githubusercontent\.com\//i.test(s);
+	return /^https?:\/\/\S+\.(lst|list|txt|conf|yaml|yml|srs)(\?\S*)?$/i.test(s) || /^https?:\/\/raw\.githubusercontent\.com\//i.test(s);
 }
 
 function listName(url) {
@@ -113,7 +125,7 @@ function listName(url) {
 
 return view.extend({
 	load() {
-		return sui.need(23).then(() => Promise.all([ callLists(), sui.devices(), callSettings(), callZapretInfo(), callZCatalog() ]));
+		return sui.need(24).then(() => Promise.all([ callLists(), sui.devices(), callSettings(), callZapretInfo(), callZCatalog() ]));
 	},
 
 	setDevices(dr) {
@@ -188,7 +200,7 @@ return view.extend({
 	// Одно окно для создания и изменения. Для нового списка — ещё и каталог itdoginfo.
 	showList(l) {
 		const isNew = !l;
-		l = l || { name: '', action: 'vpn', urls: [], geo: [], entries: [], devices_mode: 'all', macs: [] };
+		l = l || { name: '', action: 'vpn', urls: [], geo: [], entries: [], sources: [], devices_mode: 'all', macs: [] };
 
 		// Каталог itdoginfo — и при создании, и при изменении: уже входящие в список пункты
 		// отмечены, а их ссылки не дублируются в поле ниже. Пункты — из индекса, который присылает
@@ -211,7 +223,7 @@ return view.extend({
 			dom.content(cat, groups.map(([ key, title ]) => [ title, items.filter((it) => it.group == key).sort(byName) ]).filter((g) => g[1].length).map(([ title, its ]) =>
 				E('div', {}, [ E('h5', {}, title), E('div', { 'class': 'st-cols' }, its.map((it) => {
 					const urls = it.files.map((f) => ITD + f);
-					const on = first ? (!isNew && urls.every((u) => l.urls.indexOf(u) >= 0)) : urls.every((u) => was[u]);
+					const on = first ? (!isNew && urls.every((u) => l.urls.some((x) => splitComment(x).value == u))) : urls.every((u) => was[u]);
 					const cb = E('input', { 'type': 'checkbox', 'checked': on ? '' : null });
 					const name = itdogLabel(it.files);
 					checks.push([ cb, name, urls ]);
@@ -227,7 +239,7 @@ return view.extend({
 			for (const [ cb, , urls ] of checks)
 				if (cb.checked)
 					urls.forEach((u) => covered[u] = true);
-			return [ ...l.urls.filter((u) => !covered[u]), ...l.entries ].join('\n');
+			return [ ...l.urls.filter((u) => !covered[splitComment(u).value]), ...l.entries ].join('\n');
 		};
 
 		// Наборы geosite и geoip из russia-v2ray-rules-dat — поиском по именам, как в 3x-ui. В списке
@@ -323,7 +335,7 @@ return view.extend({
 
 		const name = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': l.name, 'placeholder': isNew ? _('необязательно') : '' });
 		text = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 4, 'input': () => textEdited = true,
-			'placeholder': 'mysite.ru\n203.0.113.0/24\nhttps://example.com/list.lst' }, [ ownText() ]);
+			'placeholder': '# Игры\nmysite.ru # заметка\n203.0.113.0/24\nhttps://example.com/list.lst' }, [ ownText() ]);
 		// Каталог уже был нарисован из индекса — поле своих ссылок по нему.
 		if (catDrawn)
 			text.value = ownText();
@@ -351,26 +363,38 @@ return view.extend({
 			const macs = boxes.filter(([ , cb ]) => cb.checked).map(([ d ]) => d.mac);
 			if (devMode != 'all' && !macs.length)
 				return sui.notify(_('Выберите хотя бы одно устройство.'));
-			const all = lines(text.value).map(puny);
-			const urls = all.filter(isListUrl), sites = all.filter((s) => !isListUrl(s));
-			const geo = geoSel.map((p) => p[0] + ':' + p[1]);
+			const parsed = lines(text.value).map((raw) => {
+				const { value, comment } = splitComment(raw);
+				if (!value)
+					return { line: comment, value: '', isUrl: false };
+				const norm = puny(value);
+				return { line: norm + comment, value: norm, isUrl: isListUrl(norm) };
+			});
+			const keptUrls = !catDrawn ? new Set(l.urls.map((u) => splitComment(u).value)) : null;
+			const keepInUrl = (p) => keptUrls && p.isUrl && p.line == p.value && keptUrls.has(p.value);
 			const picked = checks.filter(([ cb ]) => cb.checked);
-			const all_urls = [ ...new Set([ ...picked.flatMap(([ , , u ]) => u), ...urls ]) ];
-			if (!all_urls.length && !geo.length && !sites.length)
+			const all_urls = [ ...new Set([ ...picked.flatMap(([ , , u ]) => u), ...parsed.filter(keepInUrl).map((p) => p.value) ]) ];
+			const entries = parsed.filter((p) => !keepInUrl(p)).map((p) => p.line);
+			const entryUrls = parsed.filter((p) => p.isUrl && !keepInUrl(p)).map((p) => p.value);
+			const hasSites = parsed.some((p) => p.value && !p.isUrl);
+			const geo = geoSel.map((p) => p[0] + ':' + p[1]);
+			if (!all_urls.length && !entryUrls.length && !geo.length && !hasSites)
 				return sui.notify(isNew ? _('Ничего не выбрано.') : _('Список пуст.'));
 
 			// Для каких устройств: «все» — без отметок.
 			const scope = { devices_mode: devMode == 'all' ? null : devMode, mac: devMode == 'all' ? null : macs };
 			let title = name.value.trim();
 			if (!title && isNew) {
-				const names = [ ...picked.map(([ , n ]) => n), ...geo, ...urls.map(listName),
-					...(sites.length ? [ _('свои сайты') ] : []) ];
+				const names = [ ...picked.map(([ , n ]) => n), ...geo, ...entryUrls.map(listName),
+					...(hasSites ? [ _('свои сайты') ] : []) ];
 				title = (names.length > 3) ? names.slice(0, 3).join(', ') + _(' и ещё %d').format(names.length - 3) : names.join(', ');
 			}
-			const fields = Object.assign({ name: title || l.name, action, url: all_urls, geo, entry: sites }, scope);
+			const fields = Object.assign({ name: title || l.name, action, url: all_urls, geo, entry: entries }, scope);
 			if (isNew)
 				fields.enabled = '1';
-			const upd = isNew ? (all_urls.length + geo.length > 0) : (all_urls.join() != l.urls.join() || geo.join() != l.geo.join());
+			const oldUrls = [ ...new Set([ ...l.urls.map((u) => splitComment(u).value), ...l.entries.map((e) => splitComment(e).value).filter(isListUrl) ]) ];
+			const newUrls = [ ...new Set([ ...all_urls, ...entryUrls ]) ];
+			const upd = isNew ? (newUrls.length + geo.length > 0) : (newUrls.join() != oldUrls.join() || geo.join() != l.geo.join());
 			ui.hideModal();
 			return this.saveList(isNew ? sui.newId('list') : l.id, fields, upd);
 		};
@@ -380,7 +404,7 @@ return view.extend({
 			sui.field(_('Действие'), actSel),
 			sui.field(_('Готовые списки'), cat),
 			sui.field(_('Наборы geosite и geoip'), [ chips, search, hits, geoState ]),
-			sui.field(_('Свои сайты и ссылки'), [ text, sui.hint(_('Сайты, подсети и ссылки на списки, по одному в строке.')) ]),
+			sui.field(_('Свои сайты и ссылки'), [ text, sui.hint(_('Сайты, подсети и ссылки на списки, по одному в строке. Комментарии начинаются с # или //.')) ]),
 			sui.field(_('Устройства'), [ mode, devList ])
 		]), [
 			isNew ? '' : E('button', { 'class': 'btn cbi-button-negative', 'click': () => { ui.hideModal(); this.handleRemove(l); } }, _('Удалить')),
@@ -400,7 +424,7 @@ return view.extend({
 	commitRemove(id) {
 		window.clearTimeout(this.pending[id]);
 		delete this.pending[id];
-		return this.call(sui.edit(() => uci.remove('stella', id)));
+		return this.call(sui.edit(() => uci.remove('stella', id), { silent: true }));
 	},
 
 	handleRestore(id) {
@@ -559,7 +583,11 @@ return view.extend({
 			// Без основной работают только YouTube, Discord и игры.
 			if (v == '')
 				return this.saveSetting({ zapret_opts: '', zapret_strategy: '' });
-			return this.call(callZApply(v));
+			return this.call(callZApply(v).then((r) => {
+				if (r && !r.error)
+					sui.applied();
+				return r;
+			}));
 		});
 
 		let state;
@@ -628,6 +656,13 @@ return view.extend({
 			...sui.kv('YouTube', [ ytSel, ...pick('yv', 'zapret_test_yt', (st) => st.family == 'yv') ]),
 			...sui.kv('Discord', [ dvSel, ...(cur('zapret_discord') ? fakeSel('zapret_discord_fake') : []) ]),
 			...sui.kv(_('Игры'), [ gvSel, ...(cur('zapret_games') ? fakeSel('zapret_games_fake') : []) ]),
+			...(used && zc.tcp_ts && zc.tcp_ts.length ? sui.kv(_('TCP Timestamps'), [
+				E('span', { 'class': 'st-mid' }, _('Нужны для: %s').format(zc.tcp_ts.join(', '))),
+				E('div', { 'class': 'cbi-value-description' }, [
+					_('Стратегия использует tcp_ts. На Windows с отключёнными TCP Timestamps соединения могут обрываться — выберите стратегию без tcp_ts или выполните от имени администратора: '),
+					E('code', {}, 'netsh interface tcp set global timestamps=enabled')
+				])
+			]) : []),
 			// Конфликт с отдельной службой zapret — только если он есть.
 			...(svcBad ? sui.kv(_('Служба zapret2'), svc) : [])
 		]);
@@ -661,7 +696,7 @@ return view.extend({
 			sui.td(_('Содержимое'), countLabel(l)),
 			sui.td(_('Обновлён'), l.updated ? sui.time(l.updated) : '—'),
 			sui.td(null, [
-				(l.urls.length || l.geo.length) ? sui.rowButton(_('Обновить'), 'action', () => this.call(callUpdate(l.id))) : '',
+				hasSources(l) ? sui.rowButton(_('Обновить'), 'action', () => this.call(callUpdate(l.id))) : '',
 				' ',
 				sui.rowButton(_('Изменить'), 'edit', () => this.showList(l)),
 				' ',

@@ -189,7 +189,7 @@ printf 'youtube.com\n+.googlevideo.com\n91.108.4.0/22\n' > "$T/list.txt"
 cat > "$T/uci.json" <<EOF
 {
 	"main": { ".type": "stella", "mode": "all", "default_action": "direct", "zapret_opts": "--filter-tcp=443 --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls" },
-	"list_yt": { ".type": "list", "name": "yt", "action": "zapret", "url": "http://127.0.0.1:18765/list.txt", "entry": [ "ytimg.com" ] },
+	"list_yt": { ".type": "list", "name": "yt", "action": "zapret", "entry": [ "# Видео", "http://127.0.0.1:18765/list.txt # игры", "ytimg.com // коммент" ] },
 	"list_off": { ".type": "list", "name": "off", "action": "vpn", "enabled": "0", "entry": [ "x.com" ] }
 }
 EOF
@@ -269,13 +269,23 @@ json.dump({'main': {'.type': 'stella', 'default_action': 'direct',
     'zapret_bin': '/bin/sh', 'zapret_games': 'GvTest',
     'zapret_opts': '--filter-tcp=443 --lua-desync=multisplit:pos=1'}}, open(sys.argv[1], 'w'))
 json.dump([{'name': 'GvTest', 'family': 'gv', 'args': [
-    '--filter-udp=21000-21999', '--lua-desync=fake:blob=fake_default_quic']}], open(sys.argv[2], 'w'))
+    '--filter-udp=21000-21999', '--lua-desync=fake:blob=fake_default_quic',
+    '--new', '--filter-tcp=7777-7778', '--lua-desync=fakedsplit:pos=1']}], open(sys.argv[2], 'w'))
 PYTEST
 ARGS=$(run zapret-cmd special)
 case "$ARGS" in *--qnum=203*--filter-udp=21000-21999*) ;; *) echo 'FAIL: отдельная очередь'; exit 1 ;; esac
+case "$ARGS" in *fakedsplit:pos=1*) ;; *) echo 'FAIL: игровые TCP правила не попали в отдельную очередь'; exit 1 ;; esac
 case "$ARGS" in *multisplit*) echo 'FAIL: основная стратегия попала в отдельную очередь'; exit 1 ;; esac
 OUT=$(run fw show)
+echo "$OUT" | grep -qF 'priority srcnat + 1;' || { echo 'FAIL: zapret_out не в POSTNAT'; exit 1; }
+echo "$OUT" | grep -qF 'priority dstnat - 1;' || { echo 'FAIL: zapret_in не в PRENAT'; exit 1; }
 echo "$OUT" | grep -qF 'udp dport { 21000-21999 } goto act_special' || { echo 'FAIL: прямой маршрут без специального профиля'; exit 1; }
+echo "$OUT" | awk '/chain act_special/,/}/' | grep -nE '7777-7778|21000-21999|zapret_excl' | head -n 3 | {
+	read -r l1; read -r l2; read -r l3
+	case "$l1" in *7777-7778*) ;; *) echo "FAIL: games_tcp не перед zapret_excl: $l1"; exit 1 ;; esac
+	case "$l2" in *21000-21999*) ;; *) echo "FAIL: games_udp не перед zapret_excl: $l2"; exit 1 ;; esac
+	case "$l3" in *zapret_excl*) ;; *) echo "FAIL: zapret_excl не после игр: $l3"; exit 1 ;; esac
+}
 mv "$T/uci-special-backup.json" "$T/uci.json"
 rm "$T/zapret/catalog.json"
 

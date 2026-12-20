@@ -13,6 +13,7 @@ writefile(path, sprintf('%J', {
 	node_1: { '.type': 'node', name: 'n', link: 'trojan://pw@tr.example.com:443#t' },
 	dev_aabbccddee01: { '.type': 'device', mac: 'aa:bb:cc:dd:ee:01', name: 'TV', policy: 'vpn' },
 	list_1: { '.type': 'list', name: 'Мои сайты', entry: [ 'https://2ip.io/x', 'example.com' ], geo: [ 'geosite:youtube', 'geoip:ru' ] },
+	list_2: { '.type': 'list', name: 'С комментариями', entry: [ '# Игры', '// тест', 'example.com # сайт', '203.0.113.0/24 // подсеть', 'https://example.com/list.lst # список' ] },
 	// Интерфейсы mwan3 (заглушка uci не различает конфиги).
 	wan: { '.type': 'interface', enabled: '1' },
 	wwan: { '.type': 'interface', enabled: '1' }
@@ -47,6 +48,10 @@ let r;
 let lr = methods.lists.call({ args: {} });
 let l = lr.lists[0];
 check('lists entry', l.domains == 2 && l.devices_mode == 'all' && length(l.geo) == 2 && type(l.overlaps) == 'array' && lr.torrent_action == 'direct', lr);
+let l2 = lr.lists[1];
+check('lists comments and sources', l2.domains == 1 && l2.cidrs == 1 && sprintf('%J', l2.sources) == '[ "https://example.com/list.lst" ]', l2);
+let add_r = methods.add.call({ args: { text: '# комментарий\n// ещё\ntrojan://pw@tr.example.com:443#t' } });
+check('add skips comments', add_r.links == 1 && !length(add_r.errors), add_r);
 
 // Методов записи и устаревших ручных обновлений каталогов в плагине нет.
 check('no write methods', !length(filter([ 'select', 'auto_set', 'edit', 'remove', 'list_add', 'list_edit', 'list_remove', 'list_move',
@@ -122,12 +127,15 @@ mkdir(`${zd}/fake`);
 writefile(`${zd}/fake/quic_x.bin`, 'x');
 writefile(`${zd}/fake/stun.bin`, 'x');
 writefile(`${zd}/catalog.json`, sprintf('%J', [ { name: 'voice', family: 'voice', args: [ '--a' ] },
-	{ name: 'V_circular', family: 'v', args: [ '--lua-desync=circular' ] }, { name: 'Gv1', family: 'gv', args: [ '--b' ] } ]));
+	{ name: 'V_circular', family: 'v', args: [ '--lua-desync=circular' ] },
+	{ name: 'Gv1', family: 'gv', args: [ '--lua-desync=fake:blob=blob_stun:tcp_ts=-600000' ] } ]));
+set_main({ zapret_games: 'Gv1' });
 writefile(`${rd}/zapret-error`, 'bad flag\n');
 r = methods.zapret_catalog.call({ args: {} });
 check('zapret_catalog fakes', type(r.fakes) == 'array' && length(filter(r.fakes, (f) => match(f, /quic_x\.bin$/))) == 1 &&
 	!length(filter(r.fakes, (f) => match(f, /\/stun\.bin$/))) &&
 	sprintf('%J', map(r.strategies, (x) => `${x.name}:${x.auto ? '1' : '0'}`)) == '[ "V_circular:1", "Gv1:0" ]' &&
+	sprintf('%J', r.tcp_ts) == '[ "Игры" ]' &&
 	r.error == 'bad flag', r);
 
 print(failed ? `rpcd: ${failed} FAIL\n` : 'rpcd: OK\n');
