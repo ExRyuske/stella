@@ -280,12 +280,13 @@ OUT=$(run fw show)
 echo "$OUT" | grep -qF 'priority srcnat + 1;' || { echo 'FAIL: zapret_out не в POSTNAT'; exit 1; }
 echo "$OUT" | grep -qF 'priority dstnat - 1;' || { echo 'FAIL: zapret_in не в PRENAT'; exit 1; }
 echo "$OUT" | grep -qF 'udp dport { 21000-21999 } goto act_special' || { echo 'FAIL: прямой маршрут без специального профиля'; exit 1; }
-echo "$OUT" | awk '/chain act_special/,/}/' | grep -nE '7777-7778|21000-21999|zapret_excl' | head -n 3 | {
-	read -r l1; read -r l2; read -r l3
-	case "$l1" in *7777-7778*) ;; *) echo "FAIL: games_tcp не перед zapret_excl: $l1"; exit 1 ;; esac
-	case "$l2" in *21000-21999*) ;; *) echo "FAIL: games_udp не перед zapret_excl: $l2"; exit 1 ;; esac
-	case "$l3" in *zapret_excl*) ;; *) echo "FAIL: zapret_excl не после игр: $l3"; exit 1 ;; esac
-}
+python3 - "$OUT" <<'PY' || exit 1
+import sys
+s = sys.argv[1].split('chain act_special {', 1)[1].split('\n\t}', 1)[0]
+i_tcp, i_udp, i_excl = s.find('7777-7778'), s.find('21000-21999'), s.find('@zapret_excl')
+if not (0 <= i_tcp < i_udp < i_excl):
+    print('FAIL: порядок правил в act_special:', s, file=sys.stderr); sys.exit(1)
+PY
 mv "$T/uci-special-backup.json" "$T/uci.json"
 rm "$T/zapret/catalog.json"
 
