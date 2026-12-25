@@ -68,6 +68,13 @@ const CSS = `
 .st-chips:empty { display:none }
 .st-chip { display:inline-flex; gap:.4em; align-items:center; padding:.1em .5em; border-radius:3px; background:rgba(60,140,220,.18); font-size:90% }
 .st-chip a { text-decoration:none; opacity:.7 }
+.st-editor { position:relative; width:100%; background:var(--background-color-high,transparent); border-radius:3px }
+.st-editor > .st-hl, .st-editor > textarea { display:block; width:100%; margin:0; padding:4px 6px; font-family:var(--font-mono,monospace); font-size:13px; line-height:18px; letter-spacing:normal; word-spacing:normal; tab-size:4; white-space:pre-wrap; overflow-wrap:break-word; word-break:normal; box-sizing:border-box }
+.st-editor > .st-hl { position:absolute; inset:0; overflow:hidden; pointer-events:none; border:1px solid transparent; border-radius:3px; background:transparent; color:var(--text-color-high,inherit) }
+.st-editor > .st-hl .st-cm { color:var(--text-color-medium,#888) }
+.st-editor > textarea { position:relative; z-index:1; resize:vertical; background:transparent !important; color:transparent !important; -webkit-text-fill-color:transparent; caret-color:var(--text-color-high,#222) }
+.st-editor > textarea::placeholder { color:var(--text-color-medium,#888); -webkit-text-fill-color:var(--text-color-medium,#888) }
+.st-editor > textarea::selection { background:rgba(60,140,220,.32); color:transparent; -webkit-text-fill-color:transparent }
 `;
 
 function countText(d, c) {
@@ -112,6 +119,28 @@ function splitComment(s) {
 		return { value: '', comment: t };
 	const m = t.match(/^(.*?)(\s*#.*|\s+\/\/.*)$/);
 	return m ? { value: m[1].trim(), comment: m[2] } : { value: t, comment: '' };
+}
+
+function highlightEntries(val) {
+	const s = String(val || ''), rows = s.split('\n'), out = [];
+	for (let i = 0; i < rows.length; i++) {
+		if (i > 0)
+			out.push('\n');
+		const ln = rows[i];
+		let m = ln.match(/^([ \t]*\/\/.*)$/);
+		if (m)
+			out.push(E('span', { 'class': 'st-cm' }, [ m[1] ]));
+		else if ((m = ln.match(/^(.*?)([ \t]*#.*|[ \t]+\/\/.*)$/))) {
+			if (m[1])
+				out.push(m[1]);
+			out.push(E('span', { 'class': 'st-cm' }, [ m[2] ]));
+		}
+		else
+			out.push(ln);
+	}
+	if (s.endsWith('\n'))
+		out.push(' ');
+	return out;
 }
 
 // Ссылка на файл списка (а не на сайт): по расширению или по известному хранилищу.
@@ -209,7 +238,7 @@ return view.extend({
 		const actSel = sui.select(action, ACTIONS, (v) => action = v);
 		const checks = [];
 		const cat = E('div', { 'class': 'st-cat' }, E('em', { 'class': 'spinning' }, _('загружаю списки…')));
-		let catDrawn = false, textEdited = false, text = null;
+		let catDrawn = false, textEdited = false, text = null, syncText = null;
 		const drawCat = (items) => {
 			// Отметки при перерисовке сохраняются — по ссылкам.
 			const was = {};
@@ -230,8 +259,11 @@ return view.extend({
 					return E('label', {}, [ cb, ' ', name ]);
 				})) ])));
 			catDrawn = true;
-			if (first && text && !textEdited)
+			if (first && text && !textEdited) {
 				text.value = ownText();
+				if (syncText)
+					syncText();
+			}
 		};
 		// Свои ссылки и сайты: всё, что не покрыто отмеченными пунктами каталога.
 		const ownText = () => {
@@ -334,11 +366,27 @@ return view.extend({
 		loadGeo(false);
 
 		const name = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': l.name, 'placeholder': isNew ? _('необязательно') : '' });
-		text = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 4, 'input': () => textEdited = true,
+		const hl = E('pre', { 'class': 'st-hl', 'aria-hidden': 'true' });
+		text = E('textarea', { 'class': 'cbi-input-textarea', 'rows': 4, 'spellcheck': 'false',
 			'placeholder': '# Игры\nmysite.ru # заметка\n203.0.113.0/24\nhttps://example.com/list.lst' }, [ ownText() ]);
+		const syncScroll = () => {
+			const cs = window.getComputedStyle(text);
+			const bw = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+			const sb = Math.max(0, text.offsetWidth - text.clientWidth - bw);
+			hl.style.paddingRight = (6 + sb) + 'px';
+			hl.scrollTop = text.scrollTop;
+			hl.scrollLeft = text.scrollLeft;
+		};
+		syncText = () => {
+			dom.content(hl, highlightEntries(text.value));
+			syncScroll();
+		};
+		text.addEventListener('input', () => { textEdited = true; syncText(); });
+		text.addEventListener('scroll', syncScroll);
 		// Каталог уже был нарисован из индекса — поле своих ссылок по нему.
 		if (catDrawn)
 			text.value = ownText();
+		const editor = E('div', { 'class': 'st-editor' }, [ hl, text ]);
 
 		// Устройства: известные в сети + уже выбранные в списке (даже если сейчас не в сети).
 		const devs = this.devices.slice();
@@ -404,7 +452,7 @@ return view.extend({
 			sui.field(_('Действие'), actSel),
 			sui.field(_('Готовые списки'), cat),
 			sui.field(_('Наборы geosite и geoip'), [ chips, search, hits, geoState ]),
-			sui.field(_('Свои сайты и ссылки'), [ text, sui.hint(_('Сайты, подсети и ссылки на списки, по одному в строке. Комментарии начинаются с # или //.')) ]),
+			sui.field(_('Свои сайты и ссылки'), [ editor, sui.hint(_('Сайты, подсети и ссылки на списки, по одному в строке. Комментарии начинаются с # или //.')) ]),
 			sui.field(_('Устройства'), [ mode, devList ])
 		]), [
 			isNew ? '' : E('button', { 'class': 'btn cbi-button-negative', 'click': () => { ui.hideModal(); this.handleRemove(l); } }, _('Удалить')),
@@ -412,6 +460,15 @@ return view.extend({
 			E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Отмена')),
 			E('button', { 'class': 'btn cbi-button-positive', 'click': ui.createHandlerFn(this, save) }, isNew ? _('Добавить') : _('Сохранить'))
 		]);
+		syncText();
+		window.requestAnimationFrame(() => {
+			const c = window.getComputedStyle(hl).color;
+			if (c)
+				text.style.caretColor = c;
+			syncScroll();
+		});
+		if (typeof ResizeObserver == 'function')
+			new ResizeObserver(syncScroll).observe(text);
 	},
 
 	// Удаление без подтверждения, но не сразу: REMOVE_DELAY секунд список остаётся на роутере
